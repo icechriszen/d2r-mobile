@@ -54,6 +54,7 @@ run: \
 	$(B)/t_touch \
 	$(B)/t_touch_mac \
 	$(B)/t_ui_move \
+	$(B)/t_growth_pointer \
 	$(B)/t_unit_level \
 	$(B)/t_vault_icons \
 	$(B)/t_widestash_restore \
@@ -104,6 +105,7 @@ run: \
 	$(B)/t_freetp_zr
 	$(B)/t_modetx
 	$(B)/t_ui_move
+	$(B)/t_growth_pointer
 	$(B)/t_legend
 	$(B)/t_vault_icons
 	$(B)/t_padmap
@@ -237,3 +239,6 @@ $(B)/t_vault_icons: t_vault_icons.c ../dm_vault_ui.c ../dm_vault_tab.h $(wildcar
 # On a fresh checkout, reuse the host generator with the player's local game files; generated output stays untracked.
 ../dm_vault_tab.h: ../../ios/tools/gen_vault_table.py
 	$(MAKE) -C .. dm_vault_tab.h DM_ROOT="$(DM_ROOT)" ROMFS="$(ROMFS)"
+
+$(B)/t_growth_pointer: t_growth_pointer.c ../dm_cursor.c $(wildcard ../*.h) | $(B)
+	clang -O1 -Wall -Werror -Wno-unused-function -Wl,-dead_strip -o $@ t_growth_pointer.c

@@ -44,10 +44,14 @@ static void text(uint64_t w,const char *s){
     if(*(uint64_t*)(w+0x90)==n&&!memcmp(*(const char**)(w+0x88),s,n))return;
     ((void*(*)(uint64_t,const char*,uint64_t))(b+0x136e5c))(w+0x88,s,n);((void(*)(uint64_t))(b+0xadc434))(w);
 }
-static int text_height(const char *s,int width){
-    int lines=1,col=0,limit=width/25;for(const unsigned char *p=(const unsigned char*)s;*p;p++){
-        if(*p=='\n'){if(p[1])lines++;col=0;}else if((*p&0xc0)!=0x80){col+=*p<0x80?1:2;if(col>=limit){lines++;col=0;}}}
-    int lang=dm_lang_group();return *s?lines*(lang==DM_LG_ZH||lang==DM_LG_KO?94:64)+30:0;
+// fitToText + lineWrap uses the native font, locale and width to set only
+// height (3.3.94012 TextBoxWidget::fit, main+0xadc8e8). Character-count
+// estimates underestimate CJK-font English and place buttons over the body.
+static int body_text(uint64_t w,const char *s,int x,int width){
+    if(!own(w)||!dm_widget_is(base(),w,DM_VT_TEXT))return 0;
+    rect(w,x,0,width,*(int32_t*)(w+0x7c));text(w,s);
+    ((void(*)(uint64_t))(base()+0xadc8e8))(w);
+    int height=*(int32_t*)(w+0x7c);return *s&&height>0?height:0;
 }
 int dm_growth_ui_ready(void){return atomic_load(&ready);}
 uint64_t dm_growth_ui_modal(uint64_t root){
@@ -136,9 +140,8 @@ void dm_growth_ui_pump(uint64_t root){
     else if(previous_selection!=v->selection){previous_selection=v->selection;adjusting=2;}
     rect(w,-50,-270,1850,1460);text(find(w,"TouchGG_Title",0),v->title);text(find(w,"TouchGG_Status",0),v->status);
     for(int i=0;i<15;i++){char name[48];snprintf(name,sizeof name,"TouchGG_Image%d",i);ui_show_ours(find(w,name,0),i==v->image);}
-    int lh=text_height(v->left,v->columns?790:1640),rh=v->columns?text_height(v->right,790):0,body=lh>rh?lh:rh;
-    text(find(w,"TouchGG_Left",0),v->left);text(find(w,"TouchGG_Right",0),v->right);
-    rect(find(w,"TouchGG_Left",0),0,0,v->columns?790:1640,lh);rect(find(w,"TouchGG_Right",0),850,0,790,rh);
+    int lh=body_text(find(w,"TouchGG_Left",0),v->left,0,v->columns?790:1640);
+    int rh=body_text(find(w,"TouchGG_Right",0),v->columns?v->right:"",850,790),body=lh>rh?lh:rh;
     int start=body?body+35:16;for(int i=0;i<GG_UI_ACTIONS;i++){
         char name[48];snprintf(name,sizeof name,"TouchGG_Row%d",i);uint64_t row=find(w,name,0);ui_show_ours(row,i<v->count);
         // 原版按钮 608×144，缩放 1.2 后为 730×173；行距必须大于实际图像高度。
@@ -149,7 +152,7 @@ void dm_growth_ui_pump(uint64_t root){
         snprintf(name,sizeof name,"TouchGG_Label%d",i);uint64_t label=find(w,name,0);
         snprintf(name,sizeof name,"TouchGG_SubLabel%d",i);uint64_t sub=find(w,name,0);
         snprintf(name,sizeof name,"TouchGG_GoalImage%d",i);row_image(find(w,name,0),i,v->buttons[i].image);
-        int caption_x=v->buttons[i].image>=0?114:24,caption_width=v->buttons[i].image>=0?454:550;
+        int caption_x=v->buttons[i].image>=0?122:60,caption_width=v->buttons[i].image>=0?426:488;
         const char *newline=strchr(v->buttons[i].label,'\n');char first[512];
         // 两行历史摘要用两个单行框，不继承各语言字体不同的段落行距。
         // Two-line history captions use separate one-line boxes, avoiding locale-specific paragraph leading.
@@ -176,15 +179,21 @@ void dm_growth_ui_pump(uint64_t root){
             else if(top<off&&off>0)dm_ui_wheel_on(scroll,1);else if(bottom>off+1000)dm_ui_wheel_on(scroll,-1);else adjusting=0;}}
 }
 
-// Every badge is inside the game's real SkillSelectButtonWidget. Own only the
-// added child fields; leave the original skill click/focus/tooltip intact.
+// Class skill buttons clone the native CounterTemplate, not the general
+// SkillSelectButtonWidget template. Own only its added children and resolve
+// the counter's live button parent on each visit (including after a tab rebuild).
 static void point_badges(uint64_t w,const gg_points_view *v,int depth){
     if(!w||depth>14)return;uint64_t children=*(uint64_t*)(w+0x58),count=*(uint64_t*)(w+0x60);if(!children||count>256)return;
     uint64_t badge=0,highlight=0;
     for(uint64_t i=0;i<count;i++){uint64_t c=*(uint64_t*)(children+8*i);const char *name=c?*(const char**)(c+8):NULL;if(name&&!strcmp(name,"TouchGG_SkillBadge"))badge=c;if(name&&!strcmp(name,"TouchGG_SkillHighlight"))highlight=c;}
-    if(badge){int skill=-1;if(*(uint64_t*)(w+0x558)==0xc50d69aa61850d12ull&&*(uint64_t*)(w+0x568))skill=**(int32_t**)(w+0x568);
+    if(badge){uint64_t button=*(uint64_t*)(w+0x30);int skill=-1;
+        if(dm_widget_is(base(),button,DM_VT_BUTTON)&&*(uint64_t*)(button+0x558)==0xc50d69aa61850d12ull&&*(uint64_t*)(button+0x568))skill=**(int32_t**)(button+0x568);
         int show=v->active&&skill>=0&&skill<GG_MAX_SKILLS&&v->targets[skill]>0;ui_show_ours(badge,show);ui_show_ours(highlight,show&&skill==v->next_skill);
-        if(show){char label[48];snprintf(label,sizeof label,"→ %d",v->targets[skill]);text(badge,label);int32_t *r=(int32_t*)(w+0x70);rect(badge,r[2]-110,2,108,50);if(skill==v->next_skill)rect(highlight,-8,-8,r[2]+16,r[3]+16);}
+        if(show){char label[48];snprintf(label,sizeof label,"→ %d",v->targets[skill]);text(badge,label);
+            int32_t *r=(int32_t*)(button+0x70),*counter=(int32_t*)(w+0x70);
+            rect(badge,r[2]-110-counter[0],2-counter[1],108,50);
+            if(skill==v->next_skill)rect(highlight,-8-counter[0],-8-counter[1],r[2]+16,r[3]+16);
+        }
     }
     for(uint64_t i=0;i<count;i++)point_badges(*(uint64_t*)(children+8*i),v,depth+1);
 }

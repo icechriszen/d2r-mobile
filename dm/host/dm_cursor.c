@@ -539,6 +539,18 @@ int dm_ui_touch_active(void) { return atomic_load(&g_ut_phase) != 0; }
 // Whether a vertical drag in the front end can count as a scroll: not while the delete-character confirmation box (long-press 「是」(Yes); the long-press is voided as soon as the finger drifts), the mode page (outside the plaques = back), the naming page, or a confirmation box is open; those stay taps as before
 int dm_ui_fe_drag_ok(void) { return !atomic_load(&g_fe_del_open) && !atomic_load(&g_fe_opt_open) && !atomic_load(&g_fe_name_open) && !atomic_load(&g_fe_confirm_open); }
 static uint64_t ui_hash(const char *s) { uint64_t h = 0xcbf29ce484222325ull; for (; *s; s++) h = (h ^ (uint8_t)*s) * 0x100000001b3ull; return h; }
+// Header controls sit outside the options content clip. Use their native
+// hit test before mobile classification/snapping and desktop dispatch alike.
+static uint64_t growth_close_at(uint64_t root, int x, int y) {
+    if (!dm_growth_ui_active()) return 0;
+    uint64_t panel = dm_growth_ui_modal(root);
+    if (!panel || !*(uint8_t *)(panel + 0x50)) return 0;
+    uint64_t close = ui_find(panel, "TouchGG_Back", 0);
+    if (!close || !*(uint8_t *)(close + 0x50) || !*(uint8_t *)(close + 0x51)) return 0;
+    uint64_t hit = *(uint64_t *)(*(uint64_t *)close + 0x48);
+    return (((int (*)(uint64_t, uint64_t))hit)(close,
+        (uint64_t)(uint32_t)x | ((uint64_t)(uint32_t)y << 32)) & 1) ? close : 0;
+}
 static void ui_send_mouse_arg(module_t *m, uint64_t root, uint64_t act, int x, int y, int arg) {   // 负载 +4 / +8 = 光标，+0x10 = 滚轮量（120 一格）/ 键码（VK） | Payload +4 / +8 = cursor, +0x10 = wheel amount (120 per notch) / key code (VK)
     if(dm_sync_ui_active()){
         if(act==ui_hash("KeyDown")||act==ui_hash("KeyUp")){dm_sync_ui_key(arg,act==ui_hash("KeyDown"));return;}
@@ -547,6 +559,12 @@ static void ui_send_mouse_arg(module_t *m, uint64_t root, uint64_t act, int x, i
         if(!(((int(*)(uint64_t,uint64_t))hit)(cloud,(uint64_t)(uint32_t)x|((uint64_t)(uint32_t)y<<32))&1))return;
     }
     if(dm_growth_ui_active()){
+        // Match the native close widget itself: its header is outside the
+        // parent options-page hit rectangle. Never forward this press/release
+        // to the settings page, nor retain a widget pointer across frames.
+        int phase=act==ui_hash("LeftMouseButtonDown")?1:act==ui_hash("LeftMouseButtonUp")?2:0;
+        int close_hit=growth_close_at(root,x,y)!=0;
+        if(dm_growth_ui_close_pointer(phase,close_hit))return;
         if(act==ui_hash("KeyDown")||act==ui_hash("KeyUp")){dm_growth_ui_key(arg,act==ui_hash("KeyDown"));return;}
         uint64_t cloud=dm_growth_ui_modal(root);if(!cloud)return;
         uint64_t hit=*(uint64_t*)(*(uint64_t*)cloud+0x48);
@@ -895,6 +913,8 @@ static int slider_arrow(module_t *m, uint64_t root, int *x, int *y, int W, int H
 }
 static void slot_center(uint64_t w, int *x, int *y, int vw, int vh, int cells);
 static int ui_snap(module_t *m, uint64_t root, int *x, int *y) {   // 0 周围没有可点控件 / 1 本来就在可点控件上 / 2 已挪到最近的可点控件上 / 6 压着被上层面板盖住的可点控件：不点 | 0 no clickable widget nearby / 1 already on a clickable widget / 2 moved to the nearest clickable widget / 6 on a clickable widget covered by an upper panel: do not click
+    uint64_t close = growth_close_at(root, *x, *y);
+    if (close) { dm_wref_set(&g_click, close); g_click_name = "TouchGG_Back"; return 1; }
     int32_t w = *(int32_t *)(m->base + 0x211da38), h = *(int32_t *)(m->base + 0x211da3c); if (w <= 0 || h <= 0) return 0;
     uint64_t ch = *(uint64_t *)(root + 0x58), n = *(uint64_t *)(root + 0x60), base = (uint64_t)m->base; if (!ch || n > 256) return 0;
     int top = ui_top_cover(m, root, *x, *y);
@@ -1122,6 +1142,10 @@ static int ui_classify(module_t *m, uint64_t root, int x, int y, char *hit, size
     if (g_cls_out) { g_cls_out = 0; const char *on = "";
         if (modal_top(m, root, &on)) { snprintf(hit, hn, "模态框外 %s", on); g_modal_name = on; return 9; }
         g_inside_owner = ""; atomic_store(&g_bd_hit, 0); atomic_store(&g_close_down, 0); snprintf(hit, hn, "（界面矩形外）"); return 3; }
+    if (growth_close_at(root, x, y)) {
+        g_inside_owner = ""; atomic_store(&g_bd_hit, 0); atomic_store(&g_close_down, 0);
+        snprintf(hit, hn, "TouchGG_Back"); return 0;
+    }
     // 编年史页（储藏箱第六页）上的点一律算「面板内其它控件」（0）：这一页下面是原版嵌入魔盒容器（游戏在第六页显示它），不许判成物品区去拿魔盒里的东西；
     // 点下去交给 dm_vault_ui_tap（格子 / 自己的控件 / 其余吃掉），拖动交给 dm_vault_ui_drag（仓库页按独立页面处理）。下拉展开的选项面板开着时 dm_vault_ui_over 答 0，照常判
     // Taps on the chronicle page (stash page six) always count as "other widget inside the panel" (0): under this page is the original game's embedded cube container (the game shows it on page six), and it must not be judged as an item area to pick up things in the cube;
@@ -2986,6 +3010,7 @@ void dm_ui_mouse_pump(void) {   // 游戏取手柄处调（hle_hid fill，主线
         else if (st0) LOG("合成钮：手上已空，按下");
         else if (!(hh.valid && hh.holding) && ui_snap(m, root, &px, &py) && !strcmp(g_click_name, "convert")) LOG("合成钮：按下（HUD 读数 %s，手上 %d）——之后应有一行「合成读数：服务端收到合成请求」，没有就是请求没进游戏服务端", hh.valid ? "有效" : "无效", hh.holding);   // #22：空手这条路原来不记 | #22: the empty-hand path was not logged before
         st0 = 0; }
+    int growth_press = dm_growth_ui_active();
     if (ph == 2) { ui_send_mouse(m, root, h_dn, x, y); int e = 2; atomic_compare_exchange_strong(&g_ut_phase, &e, 3); }
     else if (ph == 3) { ui_send_mouse(m, root, h_up, x, y); int e = 3; atomic_compare_exchange_strong(&g_ut_phase, &e, 0);
         DM_LAT("click %d,%d", x, y);
@@ -2995,7 +3020,7 @@ void dm_ui_mouse_pump(void) {   // 游戏取手柄处调（hle_hid fill，主线
         // The settings page's 「应用 / 放弃」(Apply / Discard): this page uses controller-version logic and exits only on the back button (the original bottom hint is 「B 关闭菜单」(B Close Menu)); when these two keyboard-and-mouse-version buttons are tapped the game handles them but does not close the page.
         // With the round buttons hidden, the only way out of this page is tapping outside the panel. After the tap, press back once for the player: apply = save then exit, discard = exit without saving
         { uint64_t sp = ui_find(root, "SettingsPanel", 1); char nm[40]; int px = x, py = y;
-          if (sp && *(uint8_t *)(sp + 0x50) && ui_snap(m, root, &px, &py) == 1 && (strlcpy(nm, g_click_name, sizeof nm), !strcmp(nm, "AcceptButton") || !strcmp(nm, "CancelButton") || !strcmp(nm, "TouchClose"))) {   // TouchClose = 这页右上角补的 X（它自己不发消息） | TouchClose = the X added at the top right of this page (it sends no message itself)
+          if (!growth_press && sp && *(uint8_t *)(sp + 0x50) && ui_snap(m, root, &px, &py) == 1 && (strlcpy(nm, g_click_name, sizeof nm), !strcmp(nm, "AcceptButton") || !strcmp(nm, "CancelButton") || !strcmp(nm, "TouchClose"))) {   // TouchClose = 这页右上角补的 X（它自己不发消息） | TouchClose = the X added at the top right of this page (it sends no message itself)
               atomic_store(&g_set_back_at, dm_guest_frame() + 12); LOG("界面鼠标：设置页点了 %s → 随后按返回键退出设置页", nm);
               // 「自定义」页的勾选：这两个按钮的 AcceptChanges / CancelChanges 消息观测门看不到（实测只见返回键关页），在这里按点中的按钮转给 dm_custom
               // Checkmarks on the 「自定义」(Custom) page: the AcceptChanges / CancelChanges messages of these two buttons are not visible to the observation gate (in measurement only the back button closing the page was seen), so here they are forwarded to dm_custom according to the button tapped

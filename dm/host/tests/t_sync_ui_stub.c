@@ -17,3 +17,5 @@ uint64_t dm_growth_ui_filter(uint64_t buttons,int32_t *lx,int32_t *ly,int32_t *r
 void dm_growth_ui_open(void){}
 void dm_growth_ui_pump(uint64_t r){(void)r;}
 void dm_growth_ui_mode_leave(void){}
+
+int dm_growth_ui_close_pointer(int phase,int hit){(void)phase;(void)hit;return 0;}

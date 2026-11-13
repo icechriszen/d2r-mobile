@@ -9,6 +9,8 @@ typedef struct {int page,count,selection,columns,image;unsigned generation;char 
 void dm_growth_ui_open(void);
 void dm_growth_ui_close(void);
 int dm_growth_ui_active(void);
+/* 1 = press, 2 = release, 0 = hover. Captures only the native close widget. */
+int dm_growth_ui_close_pointer(int phase,int hit);
 void dm_growth_ui_tick(void);
 void dm_growth_ui_action(const char *action);
 void dm_growth_ui_select(int direction);

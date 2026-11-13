@@ -20,6 +20,12 @@ int main(void){
  dm_growth_set_display(GG_PLATFORM_ANDROID,0,915,412);assert(dm_growth_mobile_layout());
  dm_growth_set_display(GG_PLATFORM_ANDROID,1,1920,1080);assert(!dm_growth_mobile_layout());
  assert(dm_growth_ui_view()->page==GG_UI_HOME);
+ act("routes");assert(!dm_growth_ui_close_pointer(2,1));assert(dm_growth_ui_view()->page==GG_UI_ROUTES);
+ assert(dm_growth_ui_close_pointer(1,1));assert(dm_growth_ui_close_pointer(2,0));assert(dm_growth_ui_view()->page==GG_UI_ROUTES);
+ assert(dm_growth_ui_close_pointer(1,1));act("route:sorceress-fire-orb");assert(dm_growth_ui_close_pointer(2,1));assert(dm_growth_ui_view()->page==GG_UI_ROUTE);
+ assert(dm_growth_ui_close_pointer(1,1));assert(dm_growth_ui_close_pointer(2,1));assert(dm_growth_ui_view()->page==GG_UI_ROUTES);
+ assert(!dm_growth_ui_close_pointer(2,1));assert(dm_growth_ui_view()->page==GG_UI_ROUTES);act("back");
+
  dm_growth_set_display(GG_PLATFORM_MAC,0,1280,720);assert(!dm_growth_mobile_layout());
  act("routes");act("route:warlock-demons");assert(has("adopt",0));act("adopt");assert(dm_growth_ui_view()->page==GG_UI_ROUTE);
  act("back");act("route:sorceress-fire-orb");assert(has("adopt",1));act("adopt");assert(dm_growth_ui_view()->page==GG_UI_CONFIRM);assert(!strcmp(dm_growth_ui_view()->buttons[dm_growth_ui_view()->selection].action,"back"));

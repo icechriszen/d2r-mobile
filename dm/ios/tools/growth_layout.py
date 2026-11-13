@@ -16,6 +16,17 @@ def panel():
             node.setdefault('children',[]).append({'type':'ImageWidget','name':'TouchGG_GoalImage'+i,'fields':{'rect':{'x':99999,'y':22},'filename':catalog['items'][0]['image']}})
         for child in node.get('children',[]):add_row_icons(child)
     add_row_icons(result)
+    def fit_content(node):
+        name=node.get('name','')
+        if name in ('TouchGG_Left','TouchGG_Right'):
+            node['fields']['fitToText']=True
+        elif name.startswith('TouchGG_Label') or name.startswith('TouchGG_SubLabel'):
+            node['fields']['style/pointSize']=24 if name.startswith('TouchGG_SubLabel') else 28
+            node['fields']['style/options']['lineWrap']=not name.startswith('TouchGG_SubLabel')
+        elif name=='TouchGG_Back':
+            node['fields'].update(pressedFrame=1,disabledFrame=2,priority=20100)
+        for child in node.get('children',[]):fit_content(child)
+    fit_content(result)
     for child in result['children']:
         if child['name']=='TouchGG_Title':child['fields']['rect']['width']=1440
     return result
@@ -33,24 +44,28 @@ def _text(name, rect):
     return {'type':'TextBoxWidget','name':name,'fields':{'rect':rect,'text':'','style':'$StyleSettingsText','style/pointSize':34,'style/options':{'lineWrap':True,'newlineHandling':'standard'}}}
 
 def points(source, skills):
-    # Per-skill badges are cloned with the actual native SkillSelectButtonWidget.
+    # Class skill buttons clone CounterTemplate; ButtonTemplate only supplies
+    # common/item abilities. Bind via the counter's real button parent.
     # Host reads its bound skill ID; no assumed skill-tree grid coordinates.
     if skills:
         import touch_layout
-        old=touch_layout._widget_block(source,'ButtonTemplate')
+        old=touch_layout._widget_block(source,'CounterTemplate')
         badge=_text('TouchGG_SkillBadge',{'x':0,'y':160,'width':210,'height':60})
         highlight={'type':'NineTileImageWidget','name':'TouchGG_SkillHighlight','fields':{'rect':{'x':99999,'y':0,'width':210,'height':164},'filename':'Controller/PANEL/ControllerSelector/ControllerSelectorBorder','tileScale':0.4,'backgroundColor':[0,0,0,0]}}
-        source=source.replace(old,_insert(old,[badge,highlight]),1)
+        badge['fields']['style/fontColor']='$FontColorGold'
+        children=',\n"children":'+json.dumps([badge,highlight],ensure_ascii=False)
+        source=source.replace(old,old.rstrip()[:-1]+children+'}',1)
         return _insert(source,[_text('TouchGG_PointsSummary',{'x':-440,'y':200,'width':415,'height':1100})])
     children=[_text('TouchGG_PointsSummary',{'x':43,'y':298,'width':2550,'height':70})]
     children.append(_text('TouchGG_StatBudget1',{'x':43,'y':505,'width':735,'height':46}))
     children.append(_text('TouchGG_StatBudget2',{'x':43,'y':553,'width':735,'height':46}))
+    for row in children[1:]:row['fields']['style/pointSize']=28
     # The right column below resistances is unused by the original screen.
     # Keep all original stat buttons and CombinedPointsInfo (y=1353) unobstructed.
     for i,y in enumerate([855,970,1085,1200]):
         for line in range(2):
             row=_text(f'TouchGG_Stat{i}Line{line}',{'x':1967,'y':y+line*54,'width':735,'height':50})
-            row['fields']['style/pointSize']=40
+            row['fields']['style/pointSize']=30
             children.append(row)
     return _insert(source,children)
 

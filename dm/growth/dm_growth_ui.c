@@ -204,3 +204,11 @@ void dm_growth_points_view(gg_points_view *out){
  }
  for(int i=0;i<4;i++){if(!live.character.base_known)snprintf(out->stats[i],sizeof out->stats[i],"%s",tr("dmGrowthBaseUnknown"));else snprintf(out->stats[i],sizeof out->stats[i],tr("dmGrowthStatBreakdown"),tr(attributes[i]),r->base[i],live.character.base_stats[i]-r->base[i],live.character.total_stats[i]-live.character.base_stats[i],stats.required[i],stats.target[i],stage_stats.target[i]);}
 }
+
+int dm_growth_ui_close_pointer(int phase,int hit){
+ static unsigned pressed_generation;static int pressed;
+ if(!dm_growth_ui_active()){pressed=0;return 0;}
+ if(phase==1){pressed=hit;pressed_generation=view.generation;return hit;}
+ if(phase==2){int captured=pressed;pressed=0;if(captured&&hit&&pressed_generation==view.generation)dm_growth_ui_action("back");return captured;}
+ return 0;
+}

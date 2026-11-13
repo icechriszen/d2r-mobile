@@ -153,6 +153,11 @@ def main():
     for f in sorted(os.listdir(ta)):
         if f in manifest: shutil.copyfile(os.path.join(ta, f), os.path.join(stage, f))
 
+    # Keep generated guide tables in the player's private import pack, never the shell binary.
+    run([PY, os.path.join(HERE, 'gen_growth_data.py'), '--romfs', romfs], what='生成成长助手数据')
+    import growth_shell
+    growth_shell.data(os.path.join(DM, 'growth', 'generated', 'catalog.json'), os.path.join(stage, 'dm', 'derived.tsv'))
+
     # 三、覆盖层
     # 3. Overlay
     say('生成覆盖层')

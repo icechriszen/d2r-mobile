@@ -55,6 +55,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     static native int nativeStart(String filesDir, String extDir, String romfsSrc, String lang);
     static native void nativeSurface(Object surface, int w, int h);
     static native void nativeRefresh(float hz);
+    static native void nativeGrowthDisplay(boolean external, int width, int height);
     static native void nativeTouch(int n, int[] ids, float[] xs, float[] ys);
     static native void nativeFocus(int ev);
     static native void nativeTextResult(long id, boolean accepted, String text);
@@ -527,7 +528,13 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     }
 
     private void updateRefresh() {
-        if (libraryLoaded) nativeRefresh(view.getDisplay() == null ? 0 : view.getDisplay().getRefreshRate());
+        if (!libraryLoaded || view == null) return;
+        android.view.Display display = view.getDisplay();
+        nativeRefresh(display == null ? 0 : display.getRefreshRate());
+        boolean external = display != null && display.getDisplayId() != android.view.Display.DEFAULT_DISPLAY;
+        external |= !getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN);
+        float density = getResources().getDisplayMetrics().density;
+        nativeGrowthDisplay(external, Math.round(view.getWidth() / density), Math.round(view.getHeight() / density));
     }
     @Override public void onDisplayAdded(int id) { updateRefresh(); }
     @Override public void onDisplayRemoved(int id) { updateRefresh(); }
@@ -541,7 +548,9 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
 
     @Override public void surfaceCreated(SurfaceHolder h) {}
     @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int ht) {
-        if (libraryLoaded) nativeSurface(h.getSurface(), w, ht);
+        if (libraryLoaded) {
+            nativeSurface(h.getSurface(), w, ht);
+        }
         if (started) PadInput.enable(resumed && hasWindowFocus());
         updateRefresh();
         startHost();

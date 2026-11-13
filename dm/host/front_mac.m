@@ -1,3 +1,4 @@
+#include "../growth/dm_growth_ui.h"
 // Mac 前端：DM_WINDOW=1 时开窗口（CAMetalLayer，供图形后端出图）+ 键盘 → dm_input；客体改在大栈线程上跑，主线程归 AppKit。
 // 不开 DM_WINDOW：客体直接在当前线程跑，行为与无前端时相同（无窗口测试用这个）。
 // 键位（任天堂布局）：WASD 左摇杆、方向键十字键、J=A K=B U=X I=Y、Q=L E=R、Z=ZL C=ZR、F=按左摇杆 G=按右摇杆、回车=+ Tab=−。
@@ -180,6 +181,11 @@ static void on_key(NSEvent *e, int down) {
         // Clear the old virtual keys when the modal takes over, so swallowing the opener's key-up cannot leave it held.
         g_btn=0;g_w=g_a=g_s=g_d=g_wheel=0;push();dm_sync_ui_key(vk,down);return;
     }
+    if(dm_growth_ui_active()&&!(e.modifierFlags&NSEventModifierFlagCommand)){
+        // 弹层接管后仍清掉旧键状态，避免打开面板那次按键的抬起被吞掉而粘住。
+        // Clear the old virtual keys when the modal takes over, so swallowing the opener's key-up cannot leave it held.
+        g_btn=0;g_w=g_a=g_s=g_d=g_wheel=0;push();dm_growth_ui_key(vk,down);return;
+    }
     switch (c) { case 13: g_w = down; break; case 0: g_a = down; break; case 1: g_s = down; break; case 2: g_d = down; break; }
     int b = key_bit(c);
     if (down && (b >= 0 || c == 13 || c <= 2)) dm_padmode_request_glyph(DM_GLYPH_KBD);   // 按了游戏用的键：键位图标换成键盘键帽（鼠标移动 / 点击不算） | a key used by the game was pressed: switch the key icons to keyboard key caps (mouse moves / clicks do not count)
@@ -293,6 +299,7 @@ void front_run(void (*guest)(void)) {
             [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel handler:^NSEvent *(NSEvent *e) {
                 if (e.window != win || e.scrollingDeltaY == 0) return e;
                 if(dm_sync_ui_active()){CGFloat d=e.scrollingDeltaY/(e.hasPreciseScrollingDeltas?12.0:1.0);int n=(int)d;if(!n)n=d>0?1:-1;dm_sync_ui_scroll(n);return nil;}
+                if(dm_growth_ui_active()){CGFloat d=e.scrollingDeltaY/(e.hasPreciseScrollingDeltas?12.0:1.0);int n=(int)d;if(!n)n=d>0?1:-1;dm_growth_ui_scroll(n);return nil;}
                 static int gen; int my = ++gen; g_wheel = e.scrollingDeltaY > 0 ? 1 : -1; push();
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (my == gen) { g_wheel = 0; push(); } });
                 return nil;

@@ -1250,7 +1250,10 @@ int main(int argc, char *argv[]) {
     unsetenv("DM_SYNC_IMPORT");
     @autoreleasepool {
         NSString *testDoc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0];
-        NSString *connection = [testDoc stringByAppendingPathComponent:@"merge-test-connection.json"];
+        #ifndef DM_SYNC_TEST_CONNECTION_FILE
+#define DM_SYNC_TEST_CONNECTION_FILE "merge-test-connection.json"
+#endif
+        NSString *connection = [testDoc stringByAppendingPathComponent:@DM_SYNC_TEST_CONNECTION_FILE];
         if (access(connection.fileSystemRepresentation, R_OK) == 0) {
             setenv("DM_SYNC_CONNECTION", connection.fileSystemRepresentation, 1);
             setenv("DM_SYNC_IMPORT", "1", 1);

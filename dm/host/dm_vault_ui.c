@@ -477,3 +477,9 @@ void dm_vault_ui_pump(void) {
       ((void (*)(void *, uint64_t, int64_t, int64_t))(b + 0x399130))(pt, fmt, g_pg_cur, g_pg_tot); vu_text(b, vu_find(vt, "TouchV_Page", 0), pt);
       vu_frame(vu_find(vt, "TouchV_PgL", 0), g_pg_cur > 1 ? 0 : 3); vu_frame(vu_find(vt, "TouchV_PgR", 0), g_pg_cur < g_pg_tot ? 0 : 3); }   // 到头的那一侧箭头换成原版「不可用」那一帧   // 部位名已在下拉里，原先「鞋子与腰带 1 / 2」超出页码框被截成「鞋子与腰…」 | The arrow on the side that has reached the end switches to the original "disabled" frame   // the body location name is already in the dropdown; previously 「鞋子与腰带 1 / 2」(Boots & Belts 1 / 2) overflowed the page number box and was truncated to 「鞋子与腰…」(Boots and Be...)
 }
+
+/* Read-only guide preview. No stored item is withdrawn or modified. */
+int dm_growth_unique_description(const char *key,char *out,size_t cap){
+ uint8_t *b=NULL;for(int i=0;i<g_nmod;i++)if(!strcmp(g_mod[i].name,"main"))b=(uint8_t*)g_mod[i].base;if(!b||!key)return 0;
+ for(int i=0;i<VT_NROW;i++)if(vt_rows[i].kind==1&&!strcmp(vt_rows[i].key,key))return vu_desc(b,&vt_rows[i],out,cap);return 0;
+}

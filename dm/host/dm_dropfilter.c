@@ -81,7 +81,7 @@ enum { TIER1_SOUND = 40 };
 void svc_drop_sound(uint64_t *regs) {   // svc #0x88（剪口 0x468f2c：bl 0x470c20 → svc） | svc #0x88 (cut 0x468f2c: bl 0x470c20 -> svc)
     uint8_t *b = main_base(); uint64_t u = regs[0];
     uint32_t snd = ((uint32_t (*)(uint64_t, uint64_t))(b + 0x470c20))(u, regs[1]); regs[0] = snd;
-    { void dm_drop_haptic_land(uint8_t *, uint64_t); dm_drop_haptic_land(b, u); }   // 高价值掉落震动（dm_drophaptic.c）：落地这一刻 | High-value drop haptics (dm_drophaptic.c): the moment of landing
+    { void dm_drop_haptic_land(uint8_t *, uint64_t); dm_drop_haptic_land(b, u); void dm_growth_drop_land(uint8_t*,uint64_t);dm_growth_drop_land(b,u); }   // 高价值掉落震动（dm_drophaptic.c）：落地这一刻 | High-value drop haptics (dm_drophaptic.c): the moment of landing
     if (!u || *(uint32_t *)u != 4 || light_tier(b, u) != 1) return;
     static int alt = -2; if (alt == -2) { const char *e = getenv("DM_TEST_DROP_SOUND"); alt = e ? atoi(e) : -1; }
     regs[0] = (uint32_t)(alt > 0 ? alt : TIER1_SOUND);

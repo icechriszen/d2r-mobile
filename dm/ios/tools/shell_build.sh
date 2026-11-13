@@ -33,6 +33,9 @@ t "生成（与平时出包同一步：用本机游戏文件）"; DM_GEN_ONLY=1 
 # The three tables compiled into the code: the real data is kept as reference, and the source files are replaced with stubs
 python3 tools/shell_stubs.py data "$W/dm" "$O/ref/derived.tsv" || die "拆表失败"
 python3 tools/shell_stubs.py stubs "$W/dm" || die "写替身失败"
+python3 ../tools/growth_shell.py data "$W/dm/growth/generated/catalog.json" "$O/ref/derived.tsv" || die "拆分成长助手数据失败"
+python3 ../tools/growth_shell.py stub "$W/dm/growth/generated/catalog.json" "$W/dm/growth/generated/catalog.h" || die "生成成长助手替身失败"
+
 # 模块映像不进可执行文件：内嵌汇编清空、去掉它的链接参数；打开装载器的壳分支
 # The module images do not go into the executable: empty the embedded assembly and remove its link flags; turn on the loader's shell branch
 OUT=$(bash ../tools/product.sh path touch) || die "取不到产物目录"
@@ -83,6 +86,7 @@ for k in BAAppGroupID BAHasManagedAssetPacks BAUsesAppleHosting; do /usr/libexec
 rm -rf "$A/_CodeSignature" "$A/embedded.mobileprovision"
 # 链接时记下的目标文件路径（调试映射）也是本机路径：去掉调试符号（壳不签名，使用者的自签工具装机时整包重签）；再查一遍整个壳不含本机路径
 strip -S "$A/DmIOS" || die "strip 失败"
+python3 ../tools/growth_shell.py audit "$W/dm/growth/generated/catalog.json" "$A/DmIOS" || die "成长助手表没有完全拆分"
 leak=$(LC_ALL=C grep -raoE -- "/Users/[A-Za-z0-9._-]+|$HOME" "$A" | head -3); [ -z "$leak" ] || die "壳里带着本机路径：$leak"
 # 核对：壳的可执行文件里没有模块映像节；壳里剩下的文件逐个列出来留档
 # Check: the shell's executable has no module image sections; the files left in the shell are listed one by one for the record

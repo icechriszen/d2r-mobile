@@ -31,6 +31,9 @@ if(NOT DM_GEN_DIR OR NOT EXISTS ${DM_GEN_DIR}/dm_vault_tab.h)
   message(FATAL_ERROR "要 -DDM_GEN_DIR=<由游戏文件生成的宿主表头目录>（dm_vault_tab.h / dm_hud_exp.h / dm_bright_levels.inc，见 dm/host/Makefile）")
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+if(NOT EXISTS ${DM}/growth/generated/catalog.h)
+  message(FATAL_ERROR "Generate the leveling catalog from your own game files first: python dm/tools/gen_growth_data.py --romfs <RomFS>. For a public shell, generate the runtime catalog stub instead.")
+endif()
 
 # App 与资源共享公开生成源码的指纹；输入清单由同一工具提供，变动会重新生成头文件。
 # The app and resources share a fingerprint of public generator inputs; one tool supplies the dependencies.

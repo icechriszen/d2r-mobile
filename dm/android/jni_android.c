@@ -487,3 +487,7 @@ JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_GamepadInput_nativeClear(JNIEnv *e
 JNIEXPORT jboolean JNICALL Java_com_xiaoboluo_d2r_TouchOverlay_nativeModeBusy(JNIEnv *env, jclass cls) {
     (void)env; (void)cls; int dm_padmode_busy(void); return dm_padmode_busy() != 0;
 }
+
+JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeGrowthDisplay(JNIEnv *env,jclass cls,jboolean external,jint width,jint height){
+    (void)env;(void)cls;void dm_growth_set_display(int,int,int,int);dm_growth_set_display(2,external,width,height);
+}

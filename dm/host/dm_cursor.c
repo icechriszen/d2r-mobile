@@ -1,3 +1,4 @@
+#include "../growth/dm_growth_ui.h"
 #include "../sync/dm_sync_ui.h"
 #include "dm_elysium.h"
 #include "dm_cursor.h"
@@ -138,6 +139,7 @@ static int free_walk(uint64_t w, int dep, uint64_t base) {
 // skill binding box ButtonBindingModal...). Search from the top down for the first one; badge / indicator panels (save indicator SaveIndicatorPanel, mercenary portrait HireablesPanel, button legend...)
 // are not modal and do not block. With with_bind = 0 the skill binding box does not count (it has its own click handling and a dedicated cancel key)
 static uint64_t modal_any(uint64_t root, int with_bind, const char **name) {
+    uint64_t growth=dm_growth_ui_modal(root);if(growth){if(name)*name="TouchGG_Modal";return growth;}
     uint64_t cloud=dm_sync_ui_modal(root);if(cloud){if(name)*name="TouchCS_Modal";return cloud;}
     uint64_t ch = *(uint64_t *)(root + 0x58), n = *(uint64_t *)(root + 0x60); if (!ch || n > 256) return 0;
     for (int i = (int)n - 1; i >= 0; i--) { uint64_t p = *(uint64_t *)(ch + 8 * i); if (!p || !*(uint8_t *)(p + 0x50)) continue;
@@ -541,6 +543,12 @@ static void ui_send_mouse_arg(module_t *m, uint64_t root, uint64_t act, int x, i
     if(dm_sync_ui_active()){
         if(act==ui_hash("KeyDown")||act==ui_hash("KeyUp")){dm_sync_ui_key(arg,act==ui_hash("KeyDown"));return;}
         uint64_t cloud=dm_sync_ui_modal(root);if(!cloud)return;
+        uint64_t hit=*(uint64_t*)(*(uint64_t*)cloud+0x48);
+        if(!(((int(*)(uint64_t,uint64_t))hit)(cloud,(uint64_t)(uint32_t)x|((uint64_t)(uint32_t)y<<32))&1))return;
+    }
+    if(dm_growth_ui_active()){
+        if(act==ui_hash("KeyDown")||act==ui_hash("KeyUp")){dm_growth_ui_key(arg,act==ui_hash("KeyDown"));return;}
+        uint64_t cloud=dm_growth_ui_modal(root);if(!cloud)return;
         uint64_t hit=*(uint64_t*)(*(uint64_t*)cloud+0x48);
         if(!(((int(*)(uint64_t,uint64_t))hit)(cloud,(uint64_t)(uint32_t)x|((uint64_t)(uint32_t)y<<32))&1))return;
     }
@@ -3086,6 +3094,7 @@ void dm_ui_on_uimsg(const char *cat, const char *act, const char *arg) {
     if (!strcmp(cat, "ChroniclePanelMessage") && !strcmp(act, "ToggleChildPanel") && arg && arg[0]) { int c = 0; while (c < 8 && g_chr_child[c][0] && strcmp(g_chr_child[c], arg)) c++; if (c < 8 && !g_chr_child[c][0]) strlcpy(g_chr_child[c], arg, sizeof g_chr_child[c]); }
     if (!strcmp(cat, "PanelManager") && arg && !strcmp(arg, "ChroniclePanel") && (!strcmp(act, "ClosePanel") || !strcmp(act, "UnloadPanel"))) atomic_store(&g_chr_closed, 1);
     dm_sync_ui_on_message(cat,act,arg?arg:"");
+    dm_growth_ui_on_message(cat,act,arg?arg:"");
     dm_custom_on_uimsg(cat, act, arg ? arg : "");
     if (act && !strcmp(act, "ControllerActionEnd")) atomic_store(&g_a_wait, 0);   // 等到「手柄动作结束」：拿起是在确认键松开被游戏处理时才发的（只等到「开始」就挪光标，背包 → 箱子的拿起包没发） | wait until "controller action end": the pick-up is only sent when the release of the confirm button is processed by the game (if the cursor is moved after waiting only for "start", the pick-up packet for inventory → stash is not sent)
     if (strcmp(cat, "InputMessage") && strcmp(cat, "MonsterHealth") && strcmp(cat, "PartyPanelMessage")) DM_LAT("ui %s %s %s", cat, act, arg ? arg : "");

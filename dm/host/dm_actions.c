@@ -1,3 +1,7 @@
+#include "dm_unit.h"
+#include "../growth/dm_growth_ui.h"
+#include "../growth/dm_growth_native.h"
+#include "../growth/generated/catalog.h"
 // 商人买卖、属性 / 技能加点的宿主入口。全部复用游戏手柄版自己的路径（地址为 3.3.94012 原映像偏移）：
 //   买 / 卖：main+0x433e50(玩家, 物品, 0 买 / 1 卖, 0, 1 免确认, 0)——商人面板手柄键（0x40adb4 → 0x40acf4）与背包格手柄卖出（0x3cbea0）调的同一个；
 //            它自己做「正在和 NPC 交互」「距上次交易 ≥500 ms」等检查，再发 0x32 / 0x33 包；钱不够 / 背包满由服务端拒。
@@ -180,6 +184,42 @@ static int a_skill_block(uint8_t *b, uint64_t pl, int skill, int points) {
     // 5: stuck at "no Greater Rift cleared, already at the original cap of 20": this slot holds a skill whose cap was 20 and becomes 40 once unlocked, and its base level is already 20
     if (dm_skill_cap() > 20 && !dm_rift_cleared_any() && a_skill_base(pl, skill) >= 20 && a_skill_base(pl, skill) < dm_skill_cap() && *(int16_t *)(uintptr_t)(rec + 0x184) == 20) return 5;
     return 4;
+}
+// 成长助手读取当前客户端数据，沿用实际加点验证；不改属性、技能或游戏存档。
+// Growth guidance copies current client data and uses the same validator as manual allocation.
+int dm_growth_sample(gg_live *out){
+    if(!out||!gg_catalog_ready())return 0;memset(out,0,sizeof *out);uint8_t *b=NULL;for(int i=0;i<g_nmod;i++)if(!strcmp(g_mod[i].name,"main"))b=(uint8_t*)g_mod[i].base;
+    if(!b)return 0;uint64_t pl=((uint64_t(*)(uint32_t))(b+0x45f9d0))(*(uint32_t*)(b+0x2d20e4c));if(!pl||*(uint32_t*)pl!=0)return 0;
+    gg_character *c=&out->character;c->class_id=*(int32_t*)(pl+4);c->mode=*(uint8_t*)(pl+0x1bd);if(c->class_id<0||c->class_id>7||c->mode<1||c->mode>3)return 0;
+    uint64_t data=*(uint64_t*)(pl+0x10);if(!data)return 0;size_t n=strnlen((const char*)data,sizeof out->name);if(!n||n>=sizeof out->name)return 0;memcpy(out->name,(const void*)data,n);
+    out->hardcore=(*(uint16_t*)(b+0x21278d5)>>2)&1;int (*stat)(uint64_t,int,int)=(void*)(b+0x5b9290);
+    c->level=stat(pl,12,0);c->stat_points=stat(pl,4,0);c->skill_points=stat(pl,5,0);c->difficulty=*(uint8_t*)(b+0x2d20b88);
+    if(c->level<1||c->level>99||c->stat_points<0||c->stat_points>10000||c->skill_points<0||c->skill_points>10000||c->difficulty>2)return 0;
+    uint64_t sl=*(uint64_t*)(pl+0x88),array=sl?*(uint64_t*)(sl+0x30):0,count=sl?*(uint64_t*)(sl+0x38):0;unsigned found=0;
+    // 与 dm_rift.c 的 gsb 相同：+0x30 基础数组，不读 +0xe8 的装备合计。
+    // Same base array as dm_rift.c gsb; +0xe8 is the equipment-inclusive total.
+    static const int stat_ids[4]={0,2,3,1};
+    if(array&&count<=4096)for(uint64_t i=0;i<count;i++){uint32_t key=*(uint32_t*)(array+8*i);for(int k=0;k<4;k++)if(key==(uint32_t)stat_ids[k]<<16){int v=*(int32_t*)(array+8*i+4);if(v>=0&&v<=1000000){c->base_stats[k]=v;found|=1u<<k;}}}
+    c->base_known=found==15;for(int k=0;k<4;k++)c->total_stats[k]=stat(pl,stat_ids[k],0);
+    for(int i=0;i<GG_MAX_SKILLS;i++)c->add_block[i]=-1;
+    uint64_t chain=*(uint64_t*)(pl+0x100),node=chain?*(uint64_t*)chain:0;
+    for(int k=0;node&&k<512;k++,node=*(uint64_t*)(node+8)){
+        uint64_t rec=*(uint64_t*)node;int id=rec?*(int16_t*)rec:-1;
+        if(id<0||id>=GG_MAX_SKILLS||*(int32_t*)(node+0x44)!=-1)continue;
+        // Attack, Throw and other common abilities have levels but cost no class points.
+        int owned=0;for(size_t i=0;i<GG_SKILL_COUNT;i++)if(gg_skills[i].id==id&&gg_skills[i].class_id==c->class_id){owned=1;break;}if(!owned)continue;
+        int learned=*(int32_t*)(node+0x38);c->skills[id]=learned<0?0:learned;
+        // Same effective-level bonus query as dm_autobuff.c; never used as hard points.
+        out->skill_bonus[id]=((int(*)(uint64_t,uint64_t,int))(b+0x5b1710))(pl,node,0);
+    }
+    uint64_t table=*(uint64_t*)(b+0x2d64a18+(uint64_t)c->mode*16),rules=table?*(uint64_t*)(table+0x11e8):0,rn=table?*(uint64_t*)(table+0x11f0):0;
+    if(!rules||rn>4096)return 0;static const int why[]={GG_OK,GG_NO_POINTS,GG_LEVEL,GG_PREREQUISITE,GG_CAP,GG_CAP};
+    for(size_t i=0;i<GG_SKILL_COUNT;i++){gg_skill sk=gg_skills[i];if(sk.class_id!=c->class_id||(uint64_t)sk.id>=rn)continue;uint64_t r=rules+(uint64_t)sk.id*0x2ec;
+        sk.level=*(int16_t*)(r+0x214);sk.cap=*(int16_t*)(r+0x184);if(sk.cap<1)sk.cap=20;for(int k=0;k<3;k++)sk.prerequisites[k]=*(int16_t*)(r+0x21e + 2*k);
+        int blocked=a_skill_block(b,pl,sk.id,c->skill_points);c->add_block[sk.id]=blocked>=0&&blocked<6?why[blocked]:GG_INVALID;out->skills[out->skill_count++]=sk;
+    }
+    c->area=dm_unit_level(pl);c->act=-1;for(size_t i=0;i<sizeof gg_level_acts/sizeof *gg_level_acts;i++)if(c->area>0&&gg_level_acts[i].level==c->area)c->act=gg_level_acts[i].act;
+    c->valid=1;dm_growth_inventory(&out->inventory,out->name);return 1;
 }
 // 技能硬点上限 20 → 40（「硬点放到 40 级上限吧」，秘境里人物能力要跟上怪物成长）。
 // 上限在哪判（读码）：客户端「能不能加」main+0xc368b0（0xc36a64–0xc36a90）与服务端收加点包 0x3b main+0x6db600（0x6db770–0x6db798）读的都是
@@ -816,7 +856,7 @@ void dm_actions_pump(void) {
                 while (l < 32 && sscanf(c, "%2x", &v) == 1 && c[0] != ';' && c[1] != ';' && c[1]) { q[n].pk[l++] = (uint8_t)v; c += 2; } q[n].len = l; n++; e = strchr(c, ';'); if (e) e++; } }
         uint64_t f = dm_guest_frame(); for (int i = 0; pl && i < n; i++) if (q[i].at && f >= q[i].at) { q[i].at = 0; ((void (*)(const uint8_t *, int))(b + 0x2ceab0))(q[i].pk, q[i].len); LOG("测试 DM_TEST_C2S：帧 %llu 发包 %02x（长 %d）", (unsigned long long)f, q[i].pk[0], q[i].len); } }
     { void dm_freetp_client_step(uint8_t *, uint64_t); DM_PROF(0, "a.freetp_client", dm_freetp_client_step(b, pl)); }   // 免费回城：客户端玩家挂回城技能、读 ZR 那格空不空 | Free town portal: attach the town portal skill to the client player and read whether the ZR slot is empty
-    dm_sync_ui_pump(root); dm_custom_ui_pump(root); DM_PROF(0, "a.auto_pot", auto_pot_pump(b, pl)); DM_PROF(0, "a.swapskill", swapskill_pump(b, pl)); { void dm_kills_ui_pump(void); DM_PROF(0, "a.kills_ui", dm_kills_ui_pump()); } { void dm_rift_ui_pump(void); DM_PROF(0, "a.rift_ui", dm_rift_ui_pump()); } { void dm_vault_ui_pump(void); DM_PROF(0, "a.vault_ui", dm_vault_ui_pump()); }
+    dm_sync_ui_pump(root);dm_growth_ui_pump(root); dm_custom_ui_pump(root); DM_PROF(0, "a.auto_pot", auto_pot_pump(b, pl)); DM_PROF(0, "a.swapskill", swapskill_pump(b, pl)); { void dm_kills_ui_pump(void); DM_PROF(0, "a.kills_ui", dm_kills_ui_pump()); } { void dm_rift_ui_pump(void); DM_PROF(0, "a.rift_ui", dm_rift_ui_pump()); } { void dm_vault_ui_pump(void); DM_PROF(0, "a.vault_ui", dm_vault_ui_pump()); }
     uint32_t use = atomic_exchange(&g_use, 0); int force_merc = use ? atomic_exchange(&g_use_merc, 0) : 0;
     if (use && pl) { uint64_t it = ((uint64_t (*)(uint64_t, uint32_t, uint32_t, uint32_t))(b + 0x45f5f0))((uint64_t)(uintptr_t)(b + 0x2d603a0 + 4 * 0x400), use & 0x7f, use, 4);
         int busy = *(uint32_t *)(pl + 0xc) == 0x11 || ((uint64_t (*)(void))(b + 0x2aa7c0))() != 0, can = it && !busy && (((int (*)(uint64_t, int))(b + 0x3bff70))(it, 3) & 1);

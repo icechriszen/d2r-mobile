@@ -57,3 +57,12 @@ void ds_secret_free(char *text);
 /* 只有明确的粘贴操作读取剪贴板；回调接收可释放的 UTF-8。
  * Only explicit Paste reads the clipboard; the callback owns the UTF-8 result. */
 void ds_platform_paste(void (*complete)(char *));
+
+/* Other app metadata shares the save worker/transport but never the save namespace.
+ * Callback owns context lifetime; the request handle is valid only during callback.
+ * No endpoint or credential is exposed to the consumer. */
+typedef cJSON *(*dm_r2_aux_request)(const char *method,const char *route,const cJSON *body,int *http);
+typedef void (*dm_r2_aux_job)(dm_r2_aux_request request,void *context,const char *account_key);
+int dm_r2_aux_submit(dm_r2_aux_job job,void *context);
+
+int dm_r2_account_key(char out[65]); /* opaque endpoint namespace; no credentials */

@@ -21,6 +21,10 @@ English: [README.md](README.md) · Español: [README.es.md](README.es.md)
 
 已使用隔离存档完成 iPhone → 安卓 → Mac → iPhone 的游玩、保存、上传及重开读档循环，核对角色、背包及共享仓库进度，并实测触屏、鼠标／滚轮和安卓手柄操作。这不代表秘境等扩展玩法及所有外设组合均已逐项验收。鸿蒙、tvOS 和 Windows 原版的 R2 同步不在本次实现范围内。
 
+## 成长助手开发
+
+九模块成长助手正在进行原生接入与隔离测试：职业路线、装备目标、材料合成、获取建议、掉落提醒、独立目标同步，以及原版技能 / 属性页中的配点模板。[中文使用与配置说明](docs/LEVELING_GUIDE.zh-CN.md) · [English](docs/LEVELING_GUIDE.md)。三端真机验收尚未完成。
+
 <p align="center">
   <img src="https://github.com/jhaizhou-ops/d2r-mobile/releases/download/assets/hero_zh.jpg" width="100%" alt="iPhone 上全面屏铺满的游戏画面：地狱难度的哈洛加斯，红门通往秘境">
 </p>

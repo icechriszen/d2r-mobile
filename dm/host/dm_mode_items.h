@@ -10,6 +10,8 @@
 //   X(name, side, enter, leave)   enter / leave: void (*)(void); write dm_mode_none (an empty function) when there is none
 #define DM_MODE_ITEMS(X) \
     X("云存档界面输入", 2, dm_mode_none, dm_sync_ui_mode_leave) \
+    X("成长助手界面输入", 2, dm_mode_none, dm_growth_ui_mode_leave) \
+    X("成长助手原生页面导航", 2, dm_mode_none, dm_growth_navigation_leave) \
     X("符文之语清单", 2, dm_mode_none, dm_runeword_ui_rebuild) \
     X("前端路径理顺与替按键", 0, dm_mode_none, dm_ui_auto_mode_leave) \
     X("界面触摸缓存与挪位表", 2, dm_mode_none, dm_ui_cache_mode_leave) \

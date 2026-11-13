@@ -160,6 +160,11 @@ def main():
     sys.path.insert(0, os.path.join(IOS, 'tools')); import shell_stubs
     say('数据表：经验 %d、部位 %d、仓库条目 %d、套装 %d、技能索引 %d' % shell_stubs.data(None, os.path.join(stage, 'derived.tsv'), gen))
 
+    # Keep generated guide tables in the player's private import pack, never the shell binary.
+    run([PY, os.path.join(HERE, 'gen_growth_data.py'), '--romfs', romfs], what='生成成长助手数据')
+    import growth_shell
+    growth_shell.data(os.path.join(DM, 'growth', 'generated', 'catalog.json'), os.path.join(stage, 'derived.tsv'))
+
     # 三、覆盖层（触屏布局、界面底图）+ 技能图集与 HUD 小图，最后写清单（App 启动时逐文件核对）
     # 3. Overlay (touch layout, UI base art) + skill atlases and small HUD images, then write the manifest (the App checks it file by file at startup)
     say('生成覆盖层')

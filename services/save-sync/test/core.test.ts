@@ -18,7 +18,7 @@ async function execute(args: string[], env: Record<string, string> = {}, expect 
 }
 async function fixture() {
   const { env, bucket, device, token } = await environment();
-  let dropCommit = false, offline = false, damageDownload = false, statusDelay = 0, historyFailure = 0, historyDelay = 0;
+  let dropGoals = false, dropCommit = false, offline = false, damageDownload = false, statusDelay = 0, historyFailure = 0, historyDelay = 0;
   const server = createServer(async (req, res) => {
     if (offline) { res.writeHead(503).end(); return; }
     if(historyFailure&&req.url?.startsWith('/v1/history')){res.writeHead(historyFailure).end();return;}
@@ -29,6 +29,7 @@ async function fixture() {
     const response = await handle(new Request('https://sync.test' + req.url, { method: req.method,
       headers: { Authorization: req.headers.authorization ?? '' },
       body: chunks.length ? Buffer.concat(chunks) : undefined }), env);
+    if(dropGoals && req.url?.match(/\/goals\/.*\/(commit|resolve)$/)){dropGoals=false;req.socket.destroy();return;}
     if (dropCommit && req.url === '/v1/commit') { dropCommit = false; req.socket.destroy(); return; }
     const bytes = Buffer.from(await response.arrayBuffer());
     if (damageDownload && req.method === 'GET' && req.url?.startsWith('/v1/snapshots/')) bytes[40] ^= 1;
@@ -50,7 +51,7 @@ async function fixture() {
     };
   }
   return { env, bucket, device, token, root, client,
-    offline(v: boolean) { offline = v; }, drop() { dropCommit = true; }, damage(v: boolean) { damageDownload = v; },
+    offline(v: boolean) { offline = v; }, dropGoals(){dropGoals=true;}, drop() { dropCommit = true; }, damage(v: boolean) { damageDownload = v; },
     slowStatus(ms:number){statusDelay=ms;}, historyFailure(code:number){historyFailure=code;}, slowHistory(ms:number){historyDelay=ms;},
     async close() { await new Promise<void>(r => server.close(() => r())); await rm(root, { recursive: true, force: true }); }
   };
@@ -317,4 +318,34 @@ test('game UI: identical history captions restore the explicitly bound revision 
     assert.notEqual(rows[0].action,rows[1].action);assert.equal(views[3].page,4);
     await a.boot();assert.equal((await readFile(path))[0],1);
   }finally{await f.close();}
+});
+
+async function goals(c:any,script:any[]){return c.boot('growth',JSON.stringify(script));}
+const goalEdit=(stage:number)=>({action:'edit',changes:{stage,route:'sorceress-fire-orb',goals:[{id:'stealth',done:false}]}});
+test('growth native: independent goal queue completes three-device loop without modifying saves/settings',{skip:!driver},async()=>{
+ const f=await fixture();try{
+  const a=await f.client('iphone'),b=await f.client('android'),c=await f.client('mac');await a.progress(8);await a.boot();await b.boot();await c.boot();
+  for(const [client,stage] of [[a,1],[b,2],[c,3]] as const){const result=await goals(client,[{action:'sync'},goalEdit(stage),{action:'sync'}]);assert.equal(result.at(-1).status,'synced');assert.equal(result.at(-1).document.stage,stage);}
+  const result=await goals(a,[{action:'sync'}]);assert.equal(result[0].document.stage,3);assert.equal(await a.level(),8);
+  assert.equal(await readFile(join(a.save,'Settings/Settings.json'),'utf8'),'iphone');
+  const h=await(await call(f.env,f.token,'GET','/v1/history')).json() as any;assert.equal(h.items.length,1);
+ }finally{await f.close();}
+});
+test('growth native: lost response survives process restart with original operation and later edit',{skip:!driver},async()=>{
+ const f=await fixture();try{
+  const a=await f.client('a');await a.progress(1);await a.boot();f.dropGoals();
+  let r=await goals(a,[goalEdit(1),{action:'sync'}]);assert.equal(r.at(-1).status,'offline');const operation=r.at(-1).pending.body.operation,profile=r.at(-1).document.profile;
+  r=await goals(a,[goalEdit(2),{action:'sync'}]);assert.equal(r.at(-1).status,'synced');assert.equal(r.at(-1).document.stage,2);
+  const h=await(await call(f.env,f.token,'GET',`/v1/goals/${profile}/history`)).json() as any;assert.equal(h.items.length,2);assert(h.items.some((x:any)=>x.id===operation));
+ }finally{await f.close();}
+});
+test('growth native: offline concurrent edits pause, stale confirmation fails, remote choice retains local history',{skip:!driver},async()=>{
+ const f=await fixture();try{
+  const a=await f.client('a'),b=await f.client('b');await a.progress(1);await a.boot();await b.boot();
+  await goals(a,[goalEdit(0),{action:'sync'}]);await goals(b,[{action:'sync'},goalEdit(2)]);await goals(a,[goalEdit(1),{action:'sync'}]);
+  let r=await goals(b,[{action:'sync'}]);assert.equal(r.at(-1).status,'conflict');assert.equal(r.at(-1).document.stage,2);
+  r=await goals(b,[{action:'resolve',cloud:true,head:'0'.repeat(32)}]);assert.equal(r[0].result,-2);assert.equal(r[0].paused,true);
+  r=await goals(b,[{action:'resolve',cloud:true},{action:'sync'}]);assert.equal(r.at(-1).status,'synced');assert.equal(r.at(-1).document.stage,1);assert.equal(r.at(-1).history[0].stage,2);
+  const profile=r.at(-1).document.profile,h=await(await call(f.env,f.token,'GET',`/v1/goals/${profile}/history`)).json() as any;assert.equal(h.conflicts.length,0);assert(h.items.some((x:any)=>x.document.stage===2));
+ }finally{await f.close();}
 });

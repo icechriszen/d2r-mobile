@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "items": [
+    {
+      "id": "stealth",
+      "kind": "runeword",
+      "key": "Runeword133",
+      "base": "qui"
+    },
+    {
+      "id": "lore",
+      "kind": "runeword",
+      "key": "Runeword75",
+      "base": "cap"
+    },
+    {
+      "id": "spirit",
+      "kind": "runeword",
+      "key": "Runeword130",
+      "base": "crs"
+    },
+    {
+      "id": "steel",
+      "kind": "runeword",
+      "key": "Runeword134",
+      "base": "ssd"
+    },
+    {
+      "id": "malice",
+      "kind": "runeword",
+      "key": "Runeword81",
+      "base": "ssd"
+    },
+    {
+      "id": "leaf",
+      "kind": "runeword",
+      "key": "Runeword72",
+      "base": "sst"
+    },
+    {
+      "id": "zephyr",
+      "kind": "runeword",
+      "key": "Runeword170",
+      "base": "hbw"
+    },
+    {
+      "id": "melody",
+      "kind": "runeword",
+      "key": "Runeword82",
+      "base": "sbb"
+    },
+    {
+      "id": "harmony",
+      "kind": "runeword",
+      "key": "Runeword49",
+      "base": "sbb"
+    },
+    {
+      "id": "strength",
+      "kind": "runeword",
+      "key": "Runeword139",
+      "base": "bsd"
+    },
+    {
+      "id": "kings-grace",
+      "kind": "runeword",
+      "key": "Runeword65",
+      "base": "bsd"
+    },
+    {
+      "id": "ancients-pledge",
+      "kind": "runeword",
+      "key": "Runeword1",
+      "base": "lrg"
+    },
+    {
+      "id": "rhyme",
+      "kind": "runeword",
+      "key": "Runeword120",
+      "base": "buc"
+    },
+    {
+      "id": "smoke",
+      "kind": "runeword",
+      "key": "Runeword128",
+      "base": "qui"
+    },
+    {
+      "id": "vipermagi",
+      "kind": "unique",
+      "key": "Skin of the Vipermagi",
+      "base": "xea"
+    }
+  ]
+}

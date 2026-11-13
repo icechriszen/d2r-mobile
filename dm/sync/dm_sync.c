@@ -30,6 +30,9 @@ static pthread_mutex_t qmu=PTHREAD_MUTEX_INITIALIZER,cmu=PTHREAD_MUTEX_INITIALIZ
 static pthread_cond_t cond=PTHREAD_COND_INITIALIZER;
 static _Atomic int enabled,session,background,cancelled,busy,booted;
 static int queued,preview_pending;
+static dm_r2_aux_job auxiliary_job;
+static void *auxiliary_context;
+static _Atomic int auxiliary_active;
 static uint64_t request_seq, queued_request, active_request, done_request;
 static char queued_head[65], queued_hash[65];
 static _Thread_local char checked_head[65], checked_hash[65];
@@ -71,7 +74,7 @@ char *dm_r2_status(void){
 }
 void dm_r2_progress(size_t received,size_t total){
     int changed=0;pthread_mutex_lock(&vmu);
-    if(view&&same(str(view,"status"),"downloading")){
+    if(!atomic_load(&auxiliary_active)&&view&&same(str(view,"status"),"downloading")){
         replace(view,"received",cJSON_CreateNumber((double)received));replace(view,"total",cJSON_CreateNumber((double)total));changed=1;}
     pthread_mutex_unlock(&vmu);if(changed)ds_platform_changed();
 }
@@ -89,6 +92,16 @@ static cJSON *jsonrequest(const char *method,const char *route,const cJSON *body
     char *data=body?cJSON_PrintUnformatted(body):NULL;unsigned char *out=NULL;size_t n=0;
     *code=request(method,route,data,data?strlen(data):0,json_timeout_ms,&out,&n);free(data);
     cJSON *j=out?cJSON_ParseWithLength((char *)out,n):NULL;free(out);return j;
+}
+static cJSON *auxiliary_request(const char *method,const char *route,const cJSON *body,int *code){
+    if(!route||strncmp(route,"/v1/goals/",10)||strstr(route,"..")||!method||(strcmp(method,"GET")&&strcmp(method,"POST"))){*code=400;return NULL;}
+    return jsonrequest(method,route,body,code);
+}
+int dm_r2_aux_submit(dm_r2_aux_job job,void *context){
+    if(!job||!atomic_load(&enabled))return 0;
+    pthread_mutex_lock(&qmu);int ok=!auxiliary_job&&!atomic_load(&auxiliary_active);
+    if(ok){auxiliary_job=job;auxiliary_context=context;pthread_cond_signal(&cond);}
+    pthread_mutex_unlock(&qmu);return ok;
 }
 static int current_snapshot(int boot,unsigned char **zip,size_t *n,cJSON **manifest){
     char src[2048],tmp[2048],id[33];if(boot)return ds_snapshot(savepath,device,str(state,"base"),zip,n,manifest);
@@ -273,14 +286,17 @@ static void preview_run(void){
 }
 static void *worker(void *unused){
     (void)unused;
-    for(;;){pthread_mutex_lock(&qmu);while(!queued&&!preview_pending)pthread_cond_wait(&cond,&qmu);
+    for(;;){pthread_mutex_lock(&qmu);while(!queued&&!preview_pending&&!auxiliary_job)pthread_cond_wait(&cond,&qmu);
+        dm_r2_aux_job aux=NULL;void *context=NULL;
         char a[32],id[65];checked=0;if(queued){strcpy(a,action);strcpy(id,argument);queued=0;
             active_request=queued_request;queued_request=0;checked=active_request!=0;
             strcpy(checked_head,queued_head);strcpy(checked_hash,queued_hash);
-        }else{strcpy(a,"preview");id[0]=0;preview_pending=0;}
+        }else if(preview_pending){strcpy(a,"preview");id[0]=0;preview_pending=0;}
+        else {a[0]=id[0]=0;aux=auxiliary_job;context=auxiliary_context;auxiliary_job=NULL;auxiliary_context=NULL;atomic_store(&auxiliary_active,1);}
         atomic_store(&busy,1);pthread_mutex_unlock(&qmu);
         atomic_store(&cancelled,0);
-        if(atomic_load(&enabled)){
+        if(aux){char account[65];ds_hash(endpoint,strlen(endpoint),account);aux(auxiliary_request,context,account);}
+        else if(atomic_load(&enabled)){
             if(same(a,"preview"))preview_run();
             else if(same(a,"history"))history_run(id);
             else if(same(a,"local")||same(a,"cloud")||same(a,"restore"))resolve_run(a,id);
@@ -291,7 +307,7 @@ static void *worker(void *unused){
                 cJSON_Delete(remote);cJSON_Delete(p);}}
             else sync_run(0);
         }
-        pthread_mutex_lock(&qmu);atomic_store(&busy,0);
+        pthread_mutex_lock(&qmu);atomic_store(&auxiliary_active,0);atomic_store(&busy,0);
         if(active_request)done_request=active_request;active_request=0;
         pthread_cond_broadcast(&cond);pthread_mutex_unlock(&qmu);ds_platform_changed();
     }return NULL;
@@ -327,10 +343,11 @@ void dm_r2_on_commit(const char *dir){
 static void ingame(int on){if(on)atomic_store(&session,1);}
 static void charsel(void){atomic_store(&session,0);dm_r2_command("sync","");}
 int dm_r2_enabled(void){return atomic_load(&enabled);}
+int dm_r2_account_key(char out[65]){if(!out||!atomic_load(&enabled))return 0;ds_hash(endpoint,strlen(endpoint),out);return 1;}
 void dm_r2_flush(int bg){atomic_store(&background,bg!=0);dm_r2_command("sync","");}
 void dm_r2_foreground(void){atomic_store(&background,0);if(!atomic_load(&session))dm_r2_command("sync","");}
 int dm_r2_wait(double sec){struct timespec d={0,10000000};for(int i=0;i<(int)(sec*100);i++){
-    pthread_mutex_lock(&qmu);int active=queued||preview_pending||atomic_load(&busy);pthread_mutex_unlock(&qmu);if(!active)return 1;nanosleep(&d,NULL);}return 0;}
+    pthread_mutex_lock(&qmu);int active=queued||preview_pending||auxiliary_job||atomic_load(&busy);pthread_mutex_unlock(&qmu);if(!active)return 1;nanosleep(&d,NULL);}return 0;}
 void dm_r2_cancel(void){atomic_store(&cancelled,1);ds_transport_cancel();status("offline",NULL,NULL);}
 void dm_r2_show(void){dm_sync_ui_open();}
 static int valid_config(const cJSON *c){

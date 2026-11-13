@@ -15,8 +15,11 @@ def prebuilt = project.findProperty('dmPrebuiltJni')
 def startupStrings = layout.buildDirectory.dir('generated/androidStrings')
 def generateStartupStrings = tasks.register('generateStartupStrings', Exec) {
     inputs.files('../tools/gen_strings.py', '../../i18n/ui_text.tsv', '../../ios/tools/dm_i18n.py')
+    inputs.property('appName', project.findProperty('dmAppName') ?: '')
     outputs.dir(startupStrings)
-    commandLine(project.findProperty('dmPython') ?: 'python3', '../tools/gen_strings.py', '--output', startupStrings.get().asFile)
+    def arguments = [project.findProperty('dmPython') ?: 'python3', '../tools/gen_strings.py', '--output', startupStrings.get().asFile]
+    if (project.findProperty('dmAppName')) arguments += ['--app-name', project.property('dmAppName')]
+    commandLine(arguments)
 }
 
 // 复用仓库现有 iOS 图标，生成安卓资源，不重复提交图片。

@@ -1,0 +1,538 @@
+{
+  "schema": 1,
+  "game": "3.3.94012",
+  "revision": 1,
+  "policy": "manual-points-no-respec",
+  "sources": [
+    "https://classic.battle.net/diablo2exp/faq/skills.shtml",
+    "https://classic.battle.net/Diablo2exp/basics/characters.shtml",
+    "https://news.blizzard.com/en-gb/article/24243863/rain-annihilation-in-reign-of-the-warlock"
+  ],
+  "routes": [
+    {
+      "id": "amazon-bow",
+      "class": "ama",
+      "nameKey": "dmGrowthAmazonBow",
+      "steps": [
+        {
+          "skill": "Critical Strike",
+          "target": 1,
+          "fromLevel": 2
+        },
+        {
+          "skill": "Inner Sight",
+          "target": 1,
+          "fromLevel": 6
+        },
+        {
+          "skill": "Pierce",
+          "target": 1,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Dopplezon",
+          "target": 1,
+          "fromLevel": 24
+        },
+        {
+          "skill": "Valkyrie",
+          "target": 1,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Freezing Arrow",
+          "target": 20,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Exploding Arrow",
+          "target": 20,
+          "fromLevel": 12
+        },
+        {
+          "skill": "Cold Arrow",
+          "target": 20,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Fire Arrow",
+          "target": 20,
+          "fromLevel": 2
+        }
+      ],
+      "goals": [
+        "stealth",
+        "zephyr",
+        "lore",
+        "melody",
+        "harmony",
+        "smoke"
+      ]
+    },
+    {
+      "id": "assassin-traps",
+      "class": "ass",
+      "nameKey": "dmGrowthAssassinTraps",
+      "steps": [
+        {
+          "skill": "Quickness",
+          "target": 1,
+          "fromLevel": 6
+        },
+        {
+          "skill": "Cloak of Shadows",
+          "target": 1,
+          "fromLevel": 12
+        },
+        {
+          "skill": "Mind Blast",
+          "target": 1,
+          "fromLevel": 24
+        },
+        {
+          "skill": "Fade",
+          "target": 1,
+          "fromLevel": 18
+        },
+        {
+          "skill": "Death Sentry",
+          "target": 5,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Lightning Sentry",
+          "target": 20,
+          "fromLevel": 24
+        },
+        {
+          "skill": "Fire Trauma",
+          "target": 6,
+          "fromLevel": 2
+        },
+        {
+          "skill": "Charged Bolt Sentry",
+          "target": 20,
+          "fromLevel": 12
+        },
+        {
+          "skill": "Shock Field",
+          "target": 20,
+          "fromLevel": 6
+        },
+        {
+          "skill": "Fire Trauma",
+          "target": 20,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Death Sentry",
+          "target": 20,
+          "fromLevel": 60
+        }
+      ],
+      "goals": [
+        "stealth",
+        "lore",
+        "spirit",
+        "rhyme",
+        "smoke"
+      ]
+    },
+    {
+      "id": "barbarian-swords",
+      "class": "bar",
+      "nameKey": "dmGrowthBarbarianSwords",
+      "steps": [
+        {
+          "skill": "Blade Mastery",
+          "target": 1,
+          "fromLevel": 2
+        },
+        {
+          "skill": "Howl",
+          "target": 1,
+          "fromLevel": 3
+        },
+        {
+          "skill": "Leap",
+          "target": 1,
+          "fromLevel": 6
+        },
+        {
+          "skill": "Battle Orders",
+          "target": 10,
+          "fromLevel": 24
+        },
+        {
+          "skill": "Battle Command",
+          "target": 1,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Natural Resistance",
+          "target": 1,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Berserk",
+          "target": 1,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Frenzy",
+          "target": 20,
+          "fromLevel": 24
+        },
+        {
+          "skill": "Double Swing",
+          "target": 9,
+          "fromLevel": 6
+        },
+        {
+          "skill": "Blade Mastery",
+          "target": 20,
+          "fromLevel": 24
+        },
+        {
+          "skill": "Battle Orders",
+          "target": 20,
+          "fromLevel": 45
+        },
+        {
+          "skill": "Double Swing",
+          "target": 20,
+          "fromLevel": 50
+        },
+        {
+          "skill": "Taunt",
+          "target": 20,
+          "fromLevel": 65
+        }
+      ],
+      "goals": [
+        "steel",
+        "malice",
+        "stealth",
+        "lore",
+        "strength",
+        "kings-grace",
+        "smoke"
+      ]
+    },
+    {
+      "id": "druid-summons",
+      "class": "dru",
+      "nameKey": "dmGrowthDruidSummons",
+      "steps": [
+        {
+          "skill": "Oak Sage",
+          "target": 1,
+          "fromLevel": 6
+        },
+        {
+          "skill": "Heart of Wolverine",
+          "target": 1,
+          "fromLevel": 18
+        },
+        {
+          "skill": "Summon Grizzly",
+          "target": 20,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Summon Fenris",
+          "target": 20,
+          "fromLevel": 18
+        },
+        {
+          "skill": "Summon Spirit Wolf",
+          "target": 5,
+          "fromLevel": 6
+        },
+        {
+          "skill": "Raven",
+          "target": 20,
+          "fromLevel": 2
+        },
+        {
+          "skill": "Summon Spirit Wolf",
+          "target": 20,
+          "fromLevel": 50
+        },
+        {
+          "skill": "Heart of Wolverine",
+          "target": 20,
+          "fromLevel": 65
+        }
+      ],
+      "goals": [
+        "stealth",
+        "lore",
+        "spirit",
+        "ancients-pledge",
+        "smoke"
+      ]
+    },
+    {
+      "id": "necromancer-summons",
+      "class": "nec",
+      "nameKey": "dmGrowthNecromancerSummons",
+      "steps": [
+        {
+          "skill": "Amplify Damage",
+          "target": 1,
+          "fromLevel": 3
+        },
+        {
+          "skill": "Clay Golem",
+          "target": 1,
+          "fromLevel": 6
+        },
+        {
+          "skill": "Golem Mastery",
+          "target": 1,
+          "fromLevel": 12
+        },
+        {
+          "skill": "Summon Resist",
+          "target": 1,
+          "fromLevel": 24
+        },
+        {
+          "skill": "Decrepify",
+          "target": 1,
+          "fromLevel": 24
+        },
+        {
+          "skill": "Revive",
+          "target": 1,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Raise Skeleton",
+          "target": 20,
+          "fromLevel": 2
+        },
+        {
+          "skill": "Skeleton Mastery",
+          "target": 20,
+          "fromLevel": 6
+        },
+        {
+          "skill": "Corpse Explosion",
+          "target": 20,
+          "fromLevel": 24
+        },
+        {
+          "skill": "Dim Vision",
+          "target": 1,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Golem Mastery",
+          "target": 20,
+          "fromLevel": 65
+        }
+      ],
+      "goals": [
+        "stealth",
+        "lore",
+        "spirit",
+        "rhyme",
+        "smoke"
+      ]
+    },
+    {
+      "id": "paladin-holy-freeze",
+      "class": "pal",
+      "nameKey": "dmGrowthPaladinFreeze",
+      "steps": [
+        {
+          "skill": "Zeal",
+          "target": 4,
+          "fromLevel": 12
+        },
+        {
+          "skill": "Holy Shield",
+          "target": 1,
+          "fromLevel": 24
+        },
+        {
+          "skill": "Vigor",
+          "target": 1,
+          "fromLevel": 24
+        },
+        {
+          "skill": "Salvation",
+          "target": 1,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Holy Freeze",
+          "target": 20,
+          "fromLevel": 18
+        },
+        {
+          "skill": "Resist Cold",
+          "target": 20,
+          "fromLevel": 18
+        },
+        {
+          "skill": "Might",
+          "target": 5,
+          "fromLevel": 2
+        },
+        {
+          "skill": "Sacrifice",
+          "target": 20,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Holy Shield",
+          "target": 10,
+          "fromLevel": 60
+        }
+      ],
+      "goals": [
+        "steel",
+        "stealth",
+        "lore",
+        "ancients-pledge",
+        "strength",
+        "rhyme",
+        "smoke"
+      ]
+    },
+    {
+      "id": "sorceress-fire-orb",
+      "class": "sor",
+      "nameKey": "dmGrowthSorceressFireOrb",
+      "steps": [
+        {
+          "skill": "Warmth",
+          "target": 1,
+          "fromLevel": 3
+        },
+        {
+          "skill": "Frozen Armor",
+          "target": 1,
+          "fromLevel": 6
+        },
+        {
+          "skill": "Static Field",
+          "target": 1,
+          "fromLevel": 6
+        },
+        {
+          "skill": "Teleport",
+          "target": 1,
+          "fromLevel": 18
+        },
+        {
+          "skill": "Cold Mastery",
+          "target": 1,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Fire Mastery",
+          "target": 1,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Frozen Orb",
+          "target": 20,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Fire Ball",
+          "target": 20,
+          "fromLevel": 12
+        },
+        {
+          "skill": "Fire Bolt",
+          "target": 20,
+          "fromLevel": 2
+        },
+        {
+          "skill": "Fire Mastery",
+          "target": 20,
+          "fromLevel": 50
+        },
+        {
+          "skill": "Cold Mastery",
+          "target": 10,
+          "fromLevel": 65
+        }
+      ],
+      "goals": [
+        "stealth",
+        "leaf",
+        "lore",
+        "spirit",
+        "ancients-pledge",
+        "vipermagi",
+        "smoke"
+      ]
+    },
+    {
+      "id": "warlock-demons",
+      "class": "war",
+      "nameKey": "dmGrowthWarlockDemons",
+      "steps": [
+        {
+          "skill": "Blood Oath",
+          "target": 1,
+          "fromLevel": 6
+        },
+        {
+          "skill": "Death Mark",
+          "target": 1,
+          "fromLevel": 6
+        },
+        {
+          "skill": "Bind Demon",
+          "target": 1,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Consume",
+          "target": 1,
+          "fromLevel": 30
+        },
+        {
+          "skill": "Demonic Mastery",
+          "target": 20,
+          "fromLevel": 6
+        },
+        {
+          "skill": "Summon Defiler",
+          "target": 20,
+          "fromLevel": 18
+        },
+        {
+          "skill": "Summon Tainted",
+          "target": 1,
+          "fromLevel": 12
+        },
+        {
+          "skill": "Summon Goatman",
+          "target": 20,
+          "fromLevel": 2
+        },
+        {
+          "skill": "Engorge",
+          "target": 20,
+          "fromLevel": 30
+        }
+      ],
+      "goals": [
+        "stealth",
+        "lore",
+        "spirit",
+        "rhyme",
+        "vipermagi",
+        "smoke"
+      ]
+    }
+  ]
+}

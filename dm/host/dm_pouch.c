@@ -1,3 +1,5 @@
+#include "../growth/generated/catalog.h"
+#include "../growth/dm_growth_native.h"
 // 百宝囊与「存放」（百宝囊是扩展背包——野外的符文 / 宝石收进囊里不占背包格，回城开储藏箱时自动存进高级仓库的宝石页 / 符文页）。
 //   为什么不在野外直接「移到仓库」：原版「移到仓库」0x63（main+0x6d0d10）要求玩家 50 以内有储藏箱物件（0x650d10 找物件 267），野外整包拒绝（线上 6 件全留背包）；
 //   不改补丁、不绕原版限制。
@@ -99,6 +101,16 @@ static upend g_up[256]; static int g_nup, g_udirty;   // g_udirty：盘上状态
 static uint32_t g_ready[64]; static int g_nready;   // 已证明放进背包、等发 0x63 的新物品 id（钩子写、服务端拍取） | New item ids proven to be in the inventory and waiting for 0x63 to be sent (written by the hook, taken by the server tick)
 static pthread_mutex_t g_umu = PTHREAD_MUTEX_INITIALIZER;   // 服务端拍与写盘线程（提交前钩子）都碰；界面读清单也拿它 | Touched by both the server tick and the disk-write thread (pre-commit hook); the UI also takes it when reading the list
 static _Atomic int g_ucount, g_ugen;   // 囊里件数 / 内容一变就加一（界面读） | Item count in the pouch / incremented by one whenever the contents change (read by the UI)
+// 与百宝囊清单共用锁；转移尚未提交时返回未知，避免同一符文同时计入背包和囊。
+// Share the pouch lock; pending transfers are unknown to avoid double-counting a rune.
+int dm_growth_pouch(const char *name,int counts[GG_RUNES],int gems[GG_GEMS],unsigned *generation){
+    memset(counts,0,GG_RUNES*sizeof *counts);memset(gems,0,GG_GEMS*sizeof *gems);pthread_mutex_lock(&g_umu);*generation=(unsigned)atomic_load(&g_ugen);
+    int known=g_uload&&!g_nup&&name&&!strcmp(name,g_uchar);
+    if(known)for(int i=0;i<g_nu;i++){uint32_t code=g_u[i].code;unsigned a=(code>>8)&255,z=(code>>16)&255;
+        if((code&255)=='r'&&a>='0'&&a<='3'&&z>='0'&&z<='9'){int r=(int)(a-'0')*10+(int)(z-'0')-1;if(r>=0&&r<GG_RUNES)counts[r]++;}
+        for(size_t k=0;k<GG_GEM_COUNT;k++)if(!memcmp(&code,gg_gem_codes[k],3))gems[k]++;}
+    pthread_mutex_unlock(&g_umu);return known;
+}
 static void pouch_path(char *p, size_t n, const char *wd) { snprintf(p, n, "%s/%s/%s.swpouch", wd, g_uchar, g_uchar); }
 static void pouch_pub(void) { atomic_store(&g_ucount, g_nu); atomic_fetch_add(&g_ugen, 1); }
 static void pouch_load(void) {   // 进局读一次（工作目录里的那份 = 上次提交的）。格式（小端）：'SWPU' u8 版本 1 u8 0 u16 条数；每条 u32 物品码 u16 位流长 + 位流 | Read once on entering a run (the copy in the working directory = the last committed one). Format (little-endian): 'SWPU' u8 version 1 u8 0 u16 entry count; each entry u32 item code u16 bitstream length + bitstream

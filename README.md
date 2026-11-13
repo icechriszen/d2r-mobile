@@ -21,6 +21,10 @@ This fork adds optional, self-hosted **Cloudflare Workers + private R2** save sy
 
 An isolated iPhone → Android → Mac → iPhone gameplay/save/upload/reopen cycle has been verified, including character, inventory and shared-stash progress. Touch, mouse/wheel and Android gamepad operation were checked on the tested devices. This does not establish exhaustive coverage of expansion modes or other hardware combinations. R2 sync for HarmonyOS, tvOS and the original Windows game is outside this implementation's scope.
 
+## Leveling Guide development
+
+The nine-module Leveling Guide is under native integration and isolated testing. It adds class routes, equipment goals, recipes, source advice, drop reminders, independent goal sync, and templates on the original Skill Tree and Character screens. See the [English guide](docs/LEVELING_GUIDE.md) or [中文说明](docs/LEVELING_GUIDE.zh-CN.md) for controls, generation, and service configuration. Native three-platform acceptance is still pending.
+
 <p align="center">
   <img src="https://github.com/jhaizhou-ops/d2r-mobile/releases/download/assets/hero_en.jpg" width="100%" alt="The game filling the whole edge-to-edge screen of an iPhone: Harrogath on Hell, with the red portal to the Greater Rift">
 </p>

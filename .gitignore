@@ -25,3 +25,6 @@ dm/android/.cxx/
 /private/
 /artifacts/
 dm/android/local.env
+
+# Local game-derived leveling tables
+dm/growth/generated/

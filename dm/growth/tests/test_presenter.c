@@ -18,8 +18,17 @@ static void tabs_test(void){
  assert(!skill_button((uint64_t)widgets[3],36,0,1));((uint8_t*)widgets[3])[0x50]=1;
  assert(skill_button((uint64_t)widgets[3],36,0,1)==(uint64_t)widgets[6]);
 }
+static void image_art_test(void){
+ unsigned char widget[0x200]={0},original[sizeof widget];uint64_t w=(uint64_t)widget;
+ *(uint64_t*)widget=0x10000000+DM_VT_IMAGE;*(const char**)(widget+8)="TouchGG_GoalImage0";
+ dm_growth_art style={.tint={0.3f,0.4f,0.5f,0.6f},.range={0,0.5f,0,0.5f,0,0.5f},.hsv={-0.4f,0.2f,0.1f,0},.advanced=1};
+ image_art_apply(w,&style);assert(!memcmp(widget+0x9c,style.tint,sizeof style.tint));assert(widget[0xbd]==1);assert(!memcmp(widget+0xc0,style.range,sizeof style.range));assert(!memcmp(widget+0xd8,style.hsv,sizeof style.hsv));
+ dm_growth_art normal={.tint={1,1,1,1}};image_art_apply(w,&normal);assert(!widget[0xbd]);assert(!memcmp(widget+0x9c,normal.tint,sizeof normal.tint));assert(!memcmp(widget+0xc0,normal.range,sizeof normal.range));assert(!memcmp(widget+0xd8,normal.hsv,sizeof normal.hsv));
+ *(const char**)(widget+8)="InventoryItem";memcpy(original,widget,sizeof widget);image_art_apply(w,&style);assert(!memcmp(original,widget,sizeof widget));
+ *(const char**)(widget+8)="TouchGG_Label0";*(uint64_t*)widget=0x10000000+DM_VT_TEXT;memcpy(original,widget,sizeof widget);image_art_apply(w,&style);assert(!memcmp(original,widget,sizeof widget));
+}
 int main(void){
- tabs_test();
+ tabs_test();image_art_test();
  atomic_store(&points_scope,1);atomic_store(&points_generation,7);
  assert(dm_growth_points_pointer(1,1));assert(dm_growth_points_pointer(2,1));assert(atomic_exchange(&points_event,0)==((7ull<<32)|0x101));
  assert(!dm_growth_points_pointer(2,1));assert(!atomic_load(&points_event));

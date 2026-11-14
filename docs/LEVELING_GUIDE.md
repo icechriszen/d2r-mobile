@@ -18,7 +18,7 @@ Enter a game, then open **Options → Custom → Leveling Guide**. Plans belong 
 
 Stages are Early Game (18), Late Normal (35), Nightmare (65), and Early Hell (80). These are planning milestones, not promises of campaign completion. Skill targets use level-earned points plus extra points already earned by the character; future quest rewards are not assumed. The next actual allocation always uses the current character. Target simulation does not go below the current character level.
 
-Equipment images come from your local game content. A Runeword preview is an example base; the finished appearance depends on the actual base item. Exact native tinting for Unique equipment is still being verified.
+Equipment images come from your local game content. In Equipment Goals, each thumbnail sits inside its button, to the left of the name. Open a goal to see a larger image beside the item and base names. The preview scrolls with the item description. Unique items use the game's inventory coloring; a Runeword preview shows an example base, since the finished appearance depends on your base item.
 
 ## Platforms and controls
 

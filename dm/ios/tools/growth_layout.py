@@ -7,10 +7,14 @@ def panel():
     result=json.loads(json.dumps(options_panel()).replace('TouchCS_', 'TouchGG_').replace('@dmSyncTitle','@dmGrowthTitle'))
     # Retain the proven options input/scroll frame; guide artwork is game-local.
     catalog=json.loads((Path(__file__).resolve().parents[2]/'growth/generated/catalog.json').read_text())
-    for i,item in enumerate(catalog['items']):
-        result['children'].append({'type':'ImageWidget','name':f'TouchGG_Image{i}',
-            'fields':{'rect':{'x':1530,'y':45,'scale':0.7},'filename':item['image']}})
     def add_row_icons(node):
+        if node.get('name')=='TouchGG_Rows':
+            # One preview travels with the description inside the scroll clip.
+            # The host fits each *native* sprite into this row after loading.
+            caption=_text('TouchGG_PreviewCaption',{'x':196,'y':0,'width':1420,'height':120})
+            caption['fields'].update(fitToText=True)
+            node['children'].insert(0,{'type':'Widget','name':'TouchGG_Preview','fields':{'rect':{'x':99999,'y':0,'width':1640,'height':220}},'children':[
+                {'type':'ImageWidget','name':'TouchGG_PreviewImage','fields':{'rect':{'x':16,'y':8},'filename':catalog['items'][0]['image']}},caption]})
         if node.get('name','').startswith('TouchGG_Action'):
             i=node['name'].removeprefix('TouchGG_Action')
             node.setdefault('children',[]).append({'type':'ImageWidget','name':'TouchGG_GoalImage'+i,'fields':{'rect':{'x':99999,'y':22},'filename':catalog['items'][0]['image']}})
@@ -27,8 +31,6 @@ def panel():
             node['fields'].update(pressedFrame=1,disabledFrame=2,priority=20100)
         for child in node.get('children',[]):fit_content(child)
     fit_content(result)
-    for child in result['children']:
-        if child['name']=='TouchGG_Title':child['fields']['rect']['width']=1440
     return result
 
 def _insert(source, children):

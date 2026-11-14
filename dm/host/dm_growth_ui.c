@@ -7,6 +7,7 @@
 #include "dm_cursor.h"
 #include "dm_input.h"
 #include "dm_i18n.h"
+#include "dm_growth_art.h"
 #include "../sync/dm_sync.h"
 #include "../growth/dm_growth_ui.h"
 #include "../growth/generated/catalog.h"
@@ -84,9 +85,9 @@ static void text(uint64_t w,const char *s){
 // fitToText + lineWrap uses the native font, locale and width to set only
 // height (3.3.94012 TextBoxWidget::fit, main+0xadc8e8). Character-count
 // estimates underestimate CJK-font English and place buttons over the body.
-static int body_text(uint64_t w,const char *s,int x,int width){
+static int body_text(uint64_t w,const char *s,int x,int y,int width){
     if(!own(w)||!dm_widget_is(base(),w,DM_VT_TEXT))return 0;
-    rect(w,x,0,width,*(int32_t*)(w+0x7c));text(w,s);
+    rect(w,x,y,width,*(int32_t*)(w+0x7c));text(w,s);
     ((void(*)(uint64_t))(base()+0xadc8e8))(w);
     int height=*(int32_t*)(w+0x7c);return *s&&height>0?height:0;
 }
@@ -134,15 +135,41 @@ void dm_growth_ui_on_message(const char *cat,const char *act,const char *arg){
             char a[64];snprintf(a,sizeof a,"%s",rendered_actions[index]);dm_growth_ui_action(a);}
     }
 }
-static void row_image(uint64_t w,int slot,int item){
-    static dm_wref refs[GG_UI_ACTIONS];static int previous[GG_UI_ACTIONS];uint8_t *b=base();
+static void image_art_apply(uint64_t w,const dm_growth_art *art){
+    if(!own(w)||!dm_widget_is(base(),w,DM_VT_IMAGE))return;
+    // AbstractImageWidget::draw (main+0xa9e2ec) forwards these same fields to
+    // the inventory sprite renderer. Each widget owns its parameters: never
+    // change the shared sprite/texture, which is also used by real inventory.
+    memcpy((void*)(w+0x9c),art->tint,sizeof art->tint);
+    *(uint8_t*)(w+0xbd)=art->advanced!=0;
+    memcpy((void*)(w+0xc0),art->range,sizeof art->range);
+    memcpy((void*)(w+0xd8),art->hsv,sizeof art->hsv);
+}
+static void image_art(uint64_t w,int item){
+    static dm_growth_art cache[GG_ITEM_COUNT];static unsigned generation;static unsigned char valid[GG_ITEM_COUNT];static uint64_t retry[GG_ITEM_COUNT];
+    const dm_growth_art normal={.tint={1,1,1,1}};if(item<0||item>=(int)GG_ITEM_COUNT)return;
+    unsigned gen=dm_ui_gen();if(gen!=generation){generation=gen;memset(valid,0,sizeof valid);memset(retry,0,sizeof retry);}
+    if(!gg_items[item].kind){image_art_apply(w,&normal);return;}
+    uint64_t dm_guest_frame(void);uint64_t frame=dm_guest_frame();
+    if(!valid[item]&&(!retry[item]||frame<retry[item]||frame-retry[item]>=60)){
+        valid[item]=dm_growth_unique_art(gg_items[item].name,gg_items[item].image,&cache[item]);retry[item]=frame?frame:1;
+    }
+    image_art_apply(w,valid[item]?&cache[item]:&normal);
+}
+static void fit_image(uint64_t w,int slot,int item,int x,int y,int width,int height){
+    // Extra slot for the scrolling detail preview; rows can be rebound to a
+    // completely different shape (e.g. a tall staff after a short helmet).
+    static dm_wref refs[GG_UI_ACTIONS+1];static int previous[GG_UI_ACTIONS+1];uint8_t *b=base();
     if(!own(w)||!dm_widget_is(b,w,DM_VT_IMAGE))return;ui_show_ours(w,item>=0);if(item<0||item>=(int)GG_ITEM_COUNT)return;
     if(dm_wref_get(&refs[slot])!=w||previous[slot]!=item||*(int32_t*)(w+0x78)<=0){
         const char *path=gg_items[item].image;struct{char *p;uint64_t n,cap;char buf[0xa0];}s;size_t n=strlen(path);if(n>=sizeof s.buf)return;
         memcpy(s.buf,path,n+1);s.p=s.buf;s.n=n;s.cap=(sizeof s.buf-1)|(1ull<<63);
         ((void(*)(uint64_t,void*))(b+0xac1704))(w,&s);dm_wref_set(&refs[slot],w);previous[slot]=item;
     }
-    int iw=*(int32_t*)(w+0x78),ih=*(int32_t*)(w+0x7c);if(iw>0&&ih>0){float scale=90.0f/(iw>ih?iw:ih);*(float*)(w+0x80)=scale;rect(w,14+(int)((90-iw*scale)/2),24+(int)((90-ih*scale)/2),iw,ih);}
+    image_art(w,item);
+    int iw=*(int32_t*)(w+0x78),ih=*(int32_t*)(w+0x7c);if(iw>0&&ih>0){float sx=(float)width/iw,sy=(float)height/ih,scale=sx<sy?sx:sy;
+        if(*(float*)(w+0x80)!=scale){*(float*)(w+0x80)=scale;((void(*)(uint64_t))*(uint64_t*)(*(uint64_t*)w+0x10))(w);}
+        rect(w,x+(int)((width-iw*scale)/2),y+(int)((height-ih*scale)/2),iw,ih);}
 }
 static void points_pump(uint64_t root);
 void dm_growth_ui_pump(uint64_t root){
@@ -186,9 +213,17 @@ void dm_growth_ui_pump(uint64_t root){
     }else if(rebuilt){target_offset=last_offset;adjusting=1;}
     else if(previous_selection!=v->selection){previous_selection=v->selection;adjusting=2;}
     rect(w,-50,-270,1850,1460);text(find(w,"TouchGG_Title",0),v->title);text(find(w,"TouchGG_Status",0),v->status);
-    for(int i=0;i<15;i++){char name[48];snprintf(name,sizeof name,"TouchGG_Image%d",i);ui_show_ours(find(w,name,0),i==v->image);}
-    int lh=body_text(find(w,"TouchGG_Left",0),v->left,0,v->columns?790:1640);
-    int rh=body_text(find(w,"TouchGG_Right",0),v->columns?v->right:"",850,790),body=lh>rh?lh:rh;
+    uint64_t preview=find(rows,"TouchGG_Preview",0);int has_image=v->image>=0&&v->image<(int)GG_ITEM_COUNT;ui_show_ours(preview,has_image);
+    int body_y=0;if(preview&&has_image){
+        int sw=mobile?128:160,sh=mobile?170:210,tx=16+sw+28,tw=1640-tx-16;
+        const gg_item_data *item=&gg_items[v->image];char caption[512];snprintf(caption,sizeof caption,"%s\n%s",dm_growth_text(item->name),dm_growth_text(item->base));
+        uint64_t label=find(preview,"TouchGG_PreviewCaption",0);int cap_height=body_text(label,caption,tx,0,tw),h=cap_height>sh?cap_height:sh;
+        rect(preview,0,0,1640,h+16);rect(label,tx,8+(h-cap_height)/2,tw,cap_height);
+        fit_image(find(preview,"TouchGG_PreviewImage",0),GG_UI_ACTIONS,v->image,16,8+(h-sh)/2,sw,sh);
+        body_y=h+48;
+    }
+    int lh=body_text(find(w,"TouchGG_Left",0),v->left,0,body_y,v->columns?790:1640);
+    int rh=body_text(find(w,"TouchGG_Right",0),v->columns?v->right:"",850,body_y,790),body=body_y+(lh>rh?lh:rh);
     int start=body?body+35:16;for(int i=0;i<GG_UI_ACTIONS;i++){
         char name[48];snprintf(name,sizeof name,"TouchGG_Row%d",i);uint64_t row=find(w,name,0);ui_show_ours(row,i<v->count);
         // 原版按钮 608×144，缩放 1.2 后为 730×173；行距必须大于实际图像高度。
@@ -198,8 +233,10 @@ void dm_growth_ui_pump(uint64_t root){
         if(own(action)){float scale=mobile?1.6f:1.2f;if(*(float*)(action+0x80)!=scale){*(float*)(action+0x80)=scale;((void(*)(uint64_t))(*(uint64_t*)(*(uint64_t*)action+0x10)))(action);}}
         snprintf(name,sizeof name,"TouchGG_Label%d",i);uint64_t label=find(w,name,0);
         snprintf(name,sizeof name,"TouchGG_SubLabel%d",i);uint64_t sub=find(w,name,0);
-        snprintf(name,sizeof name,"TouchGG_GoalImage%d",i);row_image(find(w,name,0),i,v->buttons[i].image);
-        int caption_x=v->buttons[i].image>=0?122:60,caption_width=v->buttons[i].image>=0?426:488;
+        // The 608x144 button has ornaments at both ends. Keep the artwork and
+        // caption inside the flat face in the button's own (unscaled) space.
+        snprintf(name,sizeof name,"TouchGG_GoalImage%d",i);fit_image(find(w,name,0),i,v->buttons[i].image,78,22,78,100);
+        int caption_x=v->buttons[i].image>=0?172:60,caption_width=v->buttons[i].image>=0?360:488;
         const char *newline=strchr(v->buttons[i].label,'\n');char first[512];
         // 两行历史摘要用两个单行框，不继承各语言字体不同的段落行距。
         // Two-line history captions use separate one-line boxes, avoiding locale-specific paragraph leading.

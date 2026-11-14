@@ -11,6 +11,11 @@ def parse(s):
 def nodes(n):
     yield n
     for child in n.get('children',[]):yield from nodes(child)
+panel=guide.panel();by_name={n['name']:n for n in nodes(panel) if 'name' in n}
+rows=by_name['TouchGG_Rows'];scroll=by_name['TouchGG_Scroll'];assert scroll['fields']['clipChildrenDraw'] and rows in scroll['children']
+assert by_name['TouchGG_Preview'] in rows['children'] and by_name['TouchGG_PreviewImage'] in by_name['TouchGG_Preview']['children']
+assert not any(n.get('type')=='ImageWidget' and n['name'].startswith('TouchGG_Image') for n in panel['children'])
+assert by_name['TouchGG_PreviewCaption']['fields']['fitToText']
 for rel,skills in [('controller/skillstreepanelhd.json',True),('controller/characterstatspanelhd.json',False)]:
     _,source=native.read_layout(a.romfs,rel);result=guide.points(source,skills)
     before=parse(source);after=parse(result)

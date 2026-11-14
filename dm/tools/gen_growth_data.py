@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Validate authored route policies against local 3.3.94012 tables; never vendor game data."""
-import argparse,csv,io,json,os,sys
+import argparse,csv,io,json,os,re,sys
 from pathlib import Path
 sys.dont_write_bytecode=True
 import dmx
@@ -50,7 +50,8 @@ def generate():
   else:
    nr=[int(rr[f'Rune{k}'][1:])-1 for k in range(1,7) if rr.get(f'Rune{k}')];assert len(nr)>=2 and all(0<=x<33 for x in nr)
   assert p['key'] in names and p['base'] in assets
-  asset=uassets['skin_of_the_vipermagi']['normal'] if kind else assets[p['base']]['asset'];path=f'items/{cat}/{asset}'
+  unique_key=re.sub(r'[^a-z0-9]+','_',p['key'].lower().replace("'",'')).strip('_')
+  asset=uassets[unique_key]['normal'] if kind else assets[p['base']]['asset'];path=f'items/{cat}/{asset}'
   dmx.get('hd/global/ui/'+path+'.sprite') # fail generation on missing or damaged images
   lv=max([integer(b,'levelreq'),integer(rr,'lvl req') if kind else 0]+[integer(base['r%02d'%(v+1)][1],'levelreq') for v in nr])
   record={**p,'runes':nr,'level':lv,'strength':integer(b,'reqstr'),'dexterity':integer(b,'reqdex'),'image':path,'invTransform':rr.get('invtransform','') if kind else '', 'exampleBase':not kind};item_records.append(record)

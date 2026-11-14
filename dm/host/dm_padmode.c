@@ -366,7 +366,7 @@ void dm_padmode_cloud_legend(uint64_t lg,int act,const char *text){
     extern module_t g_mod[];extern int g_nmod;uint8_t *b=NULL;
     for(int i=0;i<g_nmod;i++)if(!strcmp(g_mod[i].name,"main"))b=(uint8_t*)g_mod[i].base;
     const char *name=lg?(const char*)(uintptr_t)rd8(lg+8):NULL;
-    if(!name||strcmp(name,"TouchCS_Legend")||!dm_widget_is(b,lg,DM_VT_LEGEND))return;
+    if(!name||(strcmp(name,"TouchCS_Legend")&&strcmp(name,"TouchGG_Legend"))||!dm_widget_is(b,lg,DM_VT_LEGEND))return;
     uint64_t old=legend_find(b,lg,act);if(old&&legend_ours(old,text))return;
     uint64_t ent[8]={0};struct{const char *p;uint64_t n;}sv={text,strlen(text)};
     ((void(*)(void*,int,int,void*))(b+0xaa9358))(ent,act,0,&sv);

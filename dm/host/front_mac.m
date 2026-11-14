@@ -176,6 +176,7 @@ static int key_bit(unsigned short code) {
 static void on_key(NSEvent *e, int down) {
     unsigned short c = e.keyCode;
     int vk=c==53?27:c==36?13:c==49?32:c==48?9:c==126?38:c==125?40:c==123?37:c==124?39:0;
+    if(!(e.modifierFlags&NSEventModifierFlagCommand)&&dm_growth_points_key(c==17?'T':c==37?'L':0,down))return;
     if(dm_sync_ui_active()&&!(e.modifierFlags&NSEventModifierFlagCommand)){
         // 弹层接管后仍清掉旧键状态，避免打开面板那次按键的抬起被吞掉而粘住。
         // Clear the old virtual keys when the modal takes over, so swallowing the opener's key-up cannot leave it held.

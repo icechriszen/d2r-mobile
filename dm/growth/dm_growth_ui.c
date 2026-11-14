@@ -185,7 +185,8 @@ void dm_growth_ui_action(const char *a){
 }
 
 void dm_growth_points_view(gg_points_view *out){
- memset(out,0,sizeof *out);out->next_skill=-1;read_state();int rr=route_id(str(document(),"route"));if(rr<0||!live.character.valid)return;const gg_route *r=&gg_routes[rr].rule;if(r->class_id!=live.character.class_id)return;
+ memset(out,0,sizeof *out);out->next_skill=out->next_stat=-1;read_state();int rr=route_id(str(document(),"route"));if(rr<0||!live.character.valid)return;const gg_route *r=&gg_routes[rr].rule;if(r->class_id!=live.character.class_id)return;
+ out->skill_enabled=gg_store_points_enabled(store,0);out->stat_enabled=gg_store_points_enabled(store,1);
  out->active=1;memcpy(out->learned,live.character.skills,sizeof out->learned);memcpy(out->bonuses,live.skill_bonus,sizeof out->bonuses);const int levels[]={18,35,65,80};int stage=get(document(),"stage")->valueint,max=levels[stage];if(max<live.character.level)max=live.character.level;
  if(gg_stage_targets(r,live.skills,live.skill_count,&live.character,max,out->targets)!=GG_OK)memset(out->targets,0,sizeof out->targets);
  gg_skill_advice next=gg_recommend_skill(r,live.skills,live.skill_count,&live.character);out->next_skill=next.reason==GG_OK?next.skill:-1;
@@ -196,6 +197,7 @@ void dm_growth_points_view(gg_points_view *out){
  line(out->summary,sizeof out->summary,"\n%s",tr("dmGrowthSkillLegend"));
  int required[4]={0};const cJSON *list=get(document(),"goals");for(const cJSON *g=list?list->child:NULL;g;g=g->next){int idx=item_id(str(g,"id"));if(idx>=0&&gg_items[idx].level<=max){if(gg_items[idx].strength>required[0])required[0]=gg_items[idx].strength;if(gg_items[idx].dexterity>required[1])required[1]=gg_items[idx].dexterity;}}
  gg_stat_advice stats=gg_recommend_stats(r,&live.character,required),stage_stats=gg_stage_stats(r,&live.character,required,max);
+ out->next_stat=stats.reason==GG_OK?stats.next:-1;
  const char *attributes[]={"dmGrowthStrength","dmGrowthDexterity","dmGrowthVitality","dmGrowthEnergy"};
  snprintf(out->attribute_summary,sizeof out->attribute_summary,tr("dmGrowthAttributeNext"),stats.reason==GG_OK?tr(attributes[stats.next]):tr(stats.reason==GG_NO_POINTS?"dmGrowthNoPoints":"dmGrowthBaseUnknown"),live.character.stat_points);
  int skill_extra=0,stat_extra=0;if(gg_point_budget(r,live.skills,live.skill_count,&live.character,&skill_extra,&stat_extra)==GG_OK){
@@ -203,6 +205,25 @@ void dm_growth_points_view(gg_points_view *out){
   snprintf(out->attribute_budget,sizeof out->attribute_budget,tr("dmGrowthStatBudget"),5*(live.character.level-1),stat_extra,max);
  }
  for(int i=0;i<4;i++){if(!live.character.base_known)snprintf(out->stats[i],sizeof out->stats[i],"%s",tr("dmGrowthBaseUnknown"));else snprintf(out->stats[i],sizeof out->stats[i],tr("dmGrowthStatBreakdown"),tr(attributes[i]),r->base[i],live.character.base_stats[i]-r->base[i],live.character.total_stats[i]-live.character.base_stats[i],stats.required[i],stats.target[i],stage_stats.target[i]);}
+}
+int dm_growth_points_toggle(int attributes){
+ if(!live.character.valid)return -1;int rc=gg_store_points_toggle(store,attributes);read_state();return rc;
+}
+void dm_growth_skill_detail(int id,char *out,size_t capacity){
+ if(!out||!capacity)return;*out=0;gg_points_view v;dm_growth_points_view(&v);if(!v.active||id<0||id>=GG_MAX_SKILLS)return;
+ const gg_skill *skill=NULL;const char *name="";
+ for(size_t i=0;i<live.skill_count;i++)if(live.skills[i].id==id)skill=&live.skills[i];
+ for(size_t i=0;i<GG_SKILL_COUNT;i++)if(gg_skill_texts[i].id==id)name=tr(gg_skill_texts[i].name);
+ if(!skill)return;snprintf(out,capacity,tr("dmGrowthSelectedSkill"),name,v.learned[id],v.targets[id],v.bonuses[id]);
+ line(out,capacity,"\n");line(out,capacity,tr("dmGrowthSkillRequiredLevel"),skill->level);
+ int reason=gg_skill_allowed(skill,&live.character);
+ const char *key=reason==GG_NO_POINTS?"dmGrowthNoPoints":reason==GG_LEVEL?"dmGrowthLevelLocked":reason==GG_PREREQUISITE?"dmGrowthPrerequisiteLocked":reason!=GG_OK?"dmGrowthAllocationLocked":v.learned[id]>v.targets[id]?"dmGrowthExtraInvested":v.targets[id]==0?"dmGrowthNotInStage":v.learned[id]>=v.targets[id]?"dmGrowthStageComplete":"dmGrowthCanAllocate";
+ line(out,capacity,"\n%s",tr(key));
+ if(reason==GG_PREREQUISITE)for(int k=0;k<3;k++){int p=skill->prerequisites[k];if(p<0||p>=GG_MAX_SKILLS||live.character.skills[p]>0)continue;for(size_t i=0;i<GG_SKILL_COUNT;i++)if(gg_skill_texts[i].id==p)line(out,capacity,"\n%s",tr(gg_skill_texts[i].name));}
+}
+void dm_growth_attribute_detail(int attribute,char *out,size_t capacity){
+ if(!out||!capacity)return;*out=0;if(attribute<0||attribute>3||!live.character.valid)return;
+ const char *keys[]={"dmGrowthStrengthReason","dmGrowthDexterityReason","dmGrowthVitalityReason","dmGrowthEnergyReason"};snprintf(out,capacity,"%s",tr(keys[attribute]));
 }
 
 int dm_growth_ui_close_pointer(int phase,int hit){

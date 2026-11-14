@@ -1,8 +1,14 @@
 /* Goal/template persistence is separate from character saves. No credentials here. */
 #pragma once
+#include <stddef.h>
+typedef struct gg_store gg_store;
+/* Resolve the trusted app save directory before adding our no-follow journal tree. */
+int gg_store_root(const char *save,const char *account,char *out,size_t capacity);
+/* Device-local presentation preferences, excluded from the synced document. */
+int gg_store_points_enabled(gg_store *store,int attributes);
+int gg_store_points_toggle(gg_store *store,int attributes);
 #include "../sync/vendor/cJSON.h"
 #include <stdint.h>
-typedef struct gg_store gg_store;
 /* Owned JSON. Canonical character key is shared by all platform normalizers. */
 cJSON *gg_document_new(const char *name,int class_id,int mode,int hardcore);
 int gg_document_valid(const cJSON *document);

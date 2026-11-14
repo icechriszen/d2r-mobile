@@ -531,8 +531,19 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
         if (!libraryLoaded || view == null) return;
         android.view.Display display = view.getDisplay();
         nativeRefresh(display == null ? 0 : display.getRefreshRate());
-        boolean external = display != null && display.getDisplayId() != android.view.Display.DEFAULT_DISPLAY;
-        external |= !getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN);
+        boolean sink = false;
+        if (displays != null && android.os.Build.VERSION.SDK_INT >= 31) {
+            for (android.view.Display candidate : displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
+                sink |= GrowthDisplayPolicy.presentationSink(
+                        candidate.getDisplayId() != android.view.Display.DEFAULT_DISPLAY,
+                        candidate.getState() == android.view.Display.STATE_ON,
+                        (candidate.getFlags() & android.view.Display.FLAG_PRESENTATION) != 0,
+                        candidate.getDeviceProductInfo() != null);
+            }
+        }
+        boolean external = GrowthDisplayPolicy.external(
+                display != null && display.getDisplayId() != android.view.Display.DEFAULT_DISPLAY,
+                getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN), sink);
         float density = getResources().getDisplayMetrics().density;
         nativeGrowthDisplay(external, Math.round(view.getWidth() / density), Math.round(view.getHeight() / density));
     }

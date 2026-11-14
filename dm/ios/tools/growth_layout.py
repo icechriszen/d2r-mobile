@@ -43,6 +43,19 @@ def _insert(source, children):
 def _text(name, rect):
     return {'type':'TextBoxWidget','name':name,'fields':{'rect':rect,'text':'','style':'$StyleSettingsText','style/pointSize':34,'style/options':{'lineWrap':True,'newlineHandling':'standard'}}}
 
+def _point_controls(x,y):
+    result=[]
+    for i,name in enumerate(['TouchGG_PointToggle','TouchGG_PointLocate']):
+        label=_text('TouchGG_PointLabel',{'x':50,'y':12,'width':480,'height':118})
+        label['fields'].update({'style/pointSize':38,'style/alignment':{'h':'center','v':'center'}})
+        result.append({'type':'ButtonWidget','name':name,'fields':{
+            'rect':{'x':x,'y':y+i*112,'scale':0.7},'filename':'FrontEnd/HD/Final/FrontEnd_ButtonLarge',
+            'pressedFrame':1,'disabledFrame':2,'hoveredFrame':3,'sound':'cursor_menu_select_hd',
+            'onClickMessage':f'PanelManager:ClosePanel:{name}','focusOnMouseOver':True},
+            'children':[label,{'type':'ImageWidget','name':'TouchGG_PointGlyph','fields':{
+                'rect':{'x':-75,'y':25,'scale':1.5},'filename':'Controller/ControllerButtons/Switch/'+('ButtonTop' if i==0 else 'StickLeftButton')}}]})
+    return result
+
 def points(source, skills):
     # Class skill buttons clone CounterTemplate; ButtonTemplate only supplies
     # common/item abilities. Bind via the counter's real button parent.
@@ -55,18 +68,24 @@ def points(source, skills):
         badge['fields']['style/fontColor']='$FontColorGold'
         children=',\n"children":'+json.dumps([badge,highlight],ensure_ascii=False)
         source=source.replace(old,old.rstrip()[:-1]+children+'}',1)
-        return _insert(source,[_text('TouchGG_PointsSummary',{'x':-440,'y':200,'width':415,'height':1100})])
-    children=[_text('TouchGG_PointsSummary',{'x':43,'y':298,'width':2550,'height':70})]
+        detail=_text('TouchGG_PointDetail',{'x':-440,'y':200,'width':415,'height':1100})
+        detail['fields']['style/pointSize']=30
+        return _insert(source,[_text('TouchGG_PointsSummary',{'x':-440,'y':200,'width':415,'height':1100}),detail,*_point_controls(1830,90)])
+    children=[_text('TouchGG_PointsSummary',{'x':1400,'y':20,'width':1270,'height':145})]
     children.append(_text('TouchGG_StatBudget1',{'x':43,'y':505,'width':735,'height':46}))
     children.append(_text('TouchGG_StatBudget2',{'x':43,'y':553,'width':735,'height':46}))
     for row in children[1:]:row['fields']['style/pointSize']=28
     # The right column below resistances is unused by the original screen.
     # Keep all original stat buttons and CombinedPointsInfo (y=1353) unobstructed.
+    children.extend(_point_controls(240,733))
     for i,y in enumerate([855,970,1085,1200]):
         for line in range(2):
-            row=_text(f'TouchGG_Stat{i}Line{line}',{'x':1967,'y':y+line*54,'width':735,'height':50})
-            row['fields']['style/pointSize']=30
+            row=_text(f'TouchGG_Stat{i}Line{line}',{'x':1967,'y':y+line*36,'width':735,'height':36})
+            row['fields']['style/pointSize']=26
             children.append(row)
+        reason=_text(f'TouchGG_Stat{i}Reason',{'x':1967,'y':y+72,'width':735,'height':36})
+        reason['fields']['style/pointSize']=24
+        children.append(reason)
     return _insert(source,children)
 
 def build_points(romfs, outdir, previous):

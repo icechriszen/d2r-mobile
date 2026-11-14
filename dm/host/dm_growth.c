@@ -16,6 +16,14 @@ static char current_profile[65],current_account[65];
 static _Atomic int network_busy;
 static time_t next_sync;
 static int points_requested,points_tries;static uint64_t points_frame;
+static void growth_state(const char *state){
+    static const char *last; if(last&&!strcmp(last,state))return;last=state;
+    LOG("Growth guide: %s",state);
+}
+static void growth_unavailable(const char *state){
+    growth_state(state);current_live.character.valid=0;
+    dm_growth_drops_set(NULL,NULL);dm_growth_ui_attach(NULL,NULL);
+}
 int dm_r2_account_key(char out[65]);
 static const char *jstr(const cJSON *o,const char *key){const cJSON *v=cJSON_GetObjectItemCaseSensitive(o,key);return cJSON_IsString(v)?v->valuestring:"";}
 const char *dm_growth_text(const char *key){
@@ -50,13 +58,15 @@ void dm_growth_update(uint64_t root){
         else if(frame>=points_frame+24&&current_live.character.valid){dm_ui_key_pulse(dm_ui_panel_shown("UISwitcher")?DM_BTN_R:DM_BTN_PLUS,4);points_frame=frame;points_tries++;}
     }
     for(int i=0;i<g_nmod;i++)if(!strcmp(g_mod[i].name,"main"))dm_growth_drops_pump(g_mod[i].base);
-    if(frame%12)return;gg_live sample;if(!dm_growth_sample(&sample)){dm_growth_drops_set(NULL,NULL);current_live.character.valid=0;dm_growth_ui_attach(current_store,&current_live);return;}
-    cJSON *initial=gg_document_new(sample.name,sample.character.class_id,sample.character.mode,sample.hardcore);if(!initial)return;
+    static uint64_t sampled;static int sampled_once;
+    if(sampled_once&&frame>=sampled&&frame-sampled<12)return;sampled=frame;sampled_once=1;
+    gg_live sample;if(!dm_growth_sample(&sample)){growth_unavailable("waiting for character");return;}
+    cJSON *initial=gg_document_new(sample.name,sample.character.class_id,sample.character.mode,sample.hardcore);if(!initial){growth_unavailable("character identity unavailable");return;}
     const char *profile=jstr(initial,"profile"),*save=getenv("DM_SAVE");char account[65]="local";dm_r2_account_key(account);
     if(strcmp(profile,current_profile)||strcmp(account,current_account)){
-        if(atomic_load(&network_busy)){cJSON_Delete(initial);return;}
-        char rootpath[2048];if(!save||snprintf(rootpath,sizeof rootpath,"%s.growth/%s",save,account)>=(int)sizeof rootpath){cJSON_Delete(initial);return;}
-        gg_store *next=gg_store_open(rootpath,initial);if(!next){cJSON_Delete(initial);return;}
+        if(atomic_load(&network_busy)){growth_unavailable("waiting for previous plan upload");cJSON_Delete(initial);return;}
+        char rootpath[2048];if(gg_store_root(save,account,rootpath,sizeof rootpath)){growth_unavailable("save directory unavailable");cJSON_Delete(initial);return;}
+        gg_store *next=gg_store_open(rootpath,initial);if(!next){growth_unavailable("route journal unavailable");cJSON_Delete(initial);return;}
         if(!strcmp(account,"local")&&current_store&&!strcmp(profile,current_profile)){
             cJSON *old=gg_store_view(current_store),*nv=gg_store_view(next);
             gg_store_edit(next,cJSON_GetObjectItemCaseSensitive(old,"document"),(uint64_t)cJSON_GetObjectItemCaseSensitive(nv,"generation")->valuedouble);
@@ -66,7 +76,7 @@ void dm_growth_update(uint64_t root){
         // The server will preserve both if a different plan already exists remotely.
         if(strcmp(account,"local")){
             cJSON *next_view=gg_store_view(next);if(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(next_view,"base"))&&!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(next_view,"dirty"))){
-                char localpath[2048];snprintf(localpath,sizeof localpath,"%s.growth/local",save);gg_store *offline=gg_store_open(localpath,initial);
+                char localpath[2048];gg_store *offline=gg_store_root(save,"local",localpath,sizeof localpath)?NULL:gg_store_open(localpath,initial);
                 if(offline){cJSON *v=gg_store_view(offline);const cJSON *d=cJSON_GetObjectItemCaseSensitive(v,"document");
                     if(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(v,"dirty")))gg_store_edit(next,d,(uint64_t)cJSON_GetObjectItemCaseSensitive(next_view,"generation")->valuedouble);
                     cJSON_Delete(v);gg_store_close(offline);
@@ -75,7 +85,7 @@ void dm_growth_update(uint64_t root){
         }
         dm_growth_ui_attach(NULL,NULL);gg_store_close(current_store);current_store=next;snprintf(current_profile,sizeof current_profile,"%s",profile);snprintf(current_account,sizeof current_account,"%s",account);next_sync=0;
     }
-    cJSON_Delete(initial);cJSON *v=gg_store_view(current_store);dm_growth_drops_set(cJSON_GetObjectItemCaseSensitive(v,"document"),&sample.inventory);cJSON_Delete(v);current_live=sample;dm_growth_ui_attach(current_store,&current_live);
+    growth_state("character and route journal ready");cJSON_Delete(initial);cJSON *v=gg_store_view(current_store);dm_growth_drops_set(cJSON_GetObjectItemCaseSensitive(v,"document"),&sample.inventory);cJSON_Delete(v);current_live=sample;dm_growth_ui_attach(current_store,&current_live);
     if(time(NULL)>=next_sync&&dm_growth_ui_view()->page!=GG_UI_CONFIRM)dm_growth_ui_sync();
 }
 

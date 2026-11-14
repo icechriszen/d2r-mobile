@@ -37,7 +37,14 @@ void dm_growth_ui_on_message(const char *category,const char *action,const char 
 void dm_growth_ui_mode_leave(void);
 int dm_growth_ui_ready(void);
 
-typedef struct {int active,next_skill,targets[GG_MAX_SKILLS],learned[GG_MAX_SKILLS],bonuses[GG_MAX_SKILLS];char summary[1024],attribute_summary[1024],attribute_budget[384],stats[4][384];} gg_points_view;
+typedef struct {int active,skill_enabled,stat_enabled,next_skill,next_stat,targets[GG_MAX_SKILLS],learned[GG_MAX_SKILLS],bonuses[GG_MAX_SKILLS];char summary[1024],attribute_summary[1024],attribute_budget[384],stats[4][384];} gg_points_view;
 void dm_growth_points_view(gg_points_view *out);
+int dm_growth_points_toggle(int attributes);
+void dm_growth_skill_detail(int skill,char *out,size_t capacity);
+void dm_growth_attribute_detail(int attribute,char *out,size_t capacity);
+/* Native template controls: one-shot input; pointer IDs 1 toggle / 2 locate. */
+uint64_t dm_growth_points_hit(uint64_t root,int x,int y);
+int dm_growth_points_pointer(int phase,int hit);
+int dm_growth_points_key(int key,int down);
 
 const char *dm_growth_item_description(int item);

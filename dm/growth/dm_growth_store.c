@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <math.h>
 #include <time.h>
+#include <limits.h>
 
 struct gg_store {pthread_mutex_t mu,run;char file[2048],profile[65];cJSON *state;};
 static const cJSON *get(const cJSON *o,const char *k){return cJSON_GetObjectItemCaseSensitive(o,k);}
@@ -16,6 +17,15 @@ static const char *str(const cJSON *o,const char *k){const cJSON *v=get(o,k);ret
 static void put(cJSON *o,const char *k,cJSON *v){cJSON_DeleteItemFromObjectCaseSensitive(o,k);cJSON_AddItemToObject(o,k,v);}
 static int integer(const cJSON *v,int lo,int hi){return cJSON_IsNumber(v)&&isfinite(v->valuedouble)&&v->valuedouble==v->valueint&&v->valueint>=lo&&v->valueint<=hi;}
 static int hex(const char *s,size_t n){if(!s||strlen(s)!=n)return 0;for(size_t i=0;i<n;i++)if(!strchr("0123456789abcdef",s[i]))return 0;return 1;}
+int gg_store_root(const char *save,const char *account,char *out,size_t capacity){
+ if(!save||!account||!out||!capacity||(!hex(account,64)&&strcmp(account,"local")))return -1;
+ char canonical[PATH_MAX];struct stat st;
+ // /var/mobile is a system alias on Apple. Resolve only the app-owned base;
+ // gg_store_open still rejects symlinks in .growth, account and journal files.
+ if(!realpath(save,canonical)||stat(canonical,&st)||!S_ISDIR(st.st_mode))return -1;
+ int n=snprintf(out,capacity,"%s.growth/%s",canonical,account);
+ return n<0||(size_t)n>=capacity?-1:0;
+}
 static int keys(const cJSON *o,const char *const *list,size_t n){if(!cJSON_IsObject(o)||cJSON_GetArraySize(o)!=(int)n)return 0;for(size_t i=0;i<n;i++){int count=0;for(const cJSON *p=o->child;p;p=p->next)if(p->string&&!strcmp(p->string,list[i]))count++;if(count!=1)return 0;}return 1;}
 static int identity(const char *name,int cls,int mode,int hc,char out[65]){
  if(!name||!*name||strlen(name)>63||cls<0||cls>7||mode<1||mode>3||(cls==7&&mode!=3)||hc<0||hc>1)return 0;
@@ -50,6 +60,7 @@ static int clean_state(const cJSON *s,const char *profile){
  if(!cJSON_IsObject(s)||!integer(get(s,"schema"),1,1)||!gg_document_valid(get(s,"document"))||strcmp(str(get(s,"document"),"profile"),profile)||!cJSON_IsBool(get(s,"dirty"))||!cJSON_IsBool(get(s,"paused")))return 0;
  const cJSON *g=get(s,"generation");if(!cJSON_IsNumber(g)||!isfinite(g->valuedouble)||g->valuedouble<1||g->valuedouble>9007199254740000.0||floor(g->valuedouble)!=g->valuedouble)return 0;
  if(!cJSON_IsNull(get(s,"base"))&&!hex(str(s,"base"),32))return 0;
+ for(int i=0;i<2;i++){const cJSON *p=get(s,i?"showAttributes":"showSkills");if(p&&!cJSON_IsBool(p))return 0;}
  const cJSON *p=get(s,"pending");if(!cJSON_IsNull(p)){
   const cJSON *b=get(p,"body");if(!cJSON_IsObject(p)||(!strcmp(str(p,"action"),"commit")?0:strcmp(str(p,"action"),"resolve"))||!hex(str(b,"operation"),32)||(!cJSON_IsNull(get(b,"base"))&&!hex(str(b,"base"),32))||!gg_document_valid(get(b,"document"))||strcmp(str(get(b,"document"),"profile"),profile))return 0;
  }
@@ -69,6 +80,15 @@ gg_store *gg_store_open(const char *root,const cJSON *initial){
 void gg_store_close(gg_store *s){if(!s)return;pthread_mutex_lock(&s->run);pthread_mutex_lock(&s->mu);cJSON_Delete(s->state);pthread_mutex_unlock(&s->mu);pthread_mutex_unlock(&s->run);pthread_mutex_destroy(&s->mu);pthread_mutex_destroy(&s->run);free(s);}
 uint64_t gg_store_generation(gg_store *s){if(!s)return 0;pthread_mutex_lock(&s->mu);uint64_t g=generation(s->state);pthread_mutex_unlock(&s->mu);return g;}
 cJSON *gg_store_view(gg_store *s){if(!s)return NULL;pthread_mutex_lock(&s->mu);cJSON *v=cJSON_Duplicate(s->state,1);pthread_mutex_unlock(&s->mu);return v;}
+int gg_store_points_enabled(gg_store *s,int attributes){
+ if(!s||attributes<0||attributes>1)return 0;pthread_mutex_lock(&s->mu);
+ int on=!cJSON_IsFalse(get(s->state,attributes?"showAttributes":"showSkills"));pthread_mutex_unlock(&s->mu);return on;
+}
+int gg_store_points_toggle(gg_store *s,int attributes){
+ if(!s||attributes<0||attributes>1)return -1;const char *key=attributes?"showAttributes":"showSkills";
+ pthread_mutex_lock(&s->mu);cJSON *v=cJSON_Duplicate(s->state,1);put(v,key,cJSON_CreateBool(cJSON_IsFalse(get(v,key))));
+ int rc=save(s,v);pthread_mutex_unlock(&s->mu);return rc;
+}
 int gg_store_edit(gg_store *s,const cJSON *d,uint64_t gen){
  if(!s||!gg_document_valid(d)||strcmp(str(d,"profile"),s->profile))return -1;
  pthread_mutex_lock(&s->mu);int rc=-2;if(gen==generation(s->state)){

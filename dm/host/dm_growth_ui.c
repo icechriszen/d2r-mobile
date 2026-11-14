@@ -17,6 +17,28 @@
 #include <time.h>
 #include <pthread.h>
 static _Atomic int ready,keyboard_focus,layout_rebuilt,last_input;
+static _Atomic int points_scope,points_refresh,points_reset;
+static _Atomic uint32_t points_generation;
+static _Atomic uint64_t points_event;
+static _Atomic uint64_t points_release;
+static void points_queue(int action){int scope=atomic_load(&points_scope);if(scope){
+    // Locating can move focus beneath a held Confirm. Require its release
+    // before the native game can allocate/bind on the newly focused control.
+    atomic_fetch_or(&points_release,DM_BTN_A|DM_BTN_Y|DM_BTN_RS);
+    atomic_store(&points_event,((uint64_t)atomic_load(&points_generation)<<32)|(unsigned)(scope<<8)|action);
+}}
+int dm_growth_points_key(int key,int down){
+    static _Atomic unsigned held;unsigned bit=key=='T'?1:key=='L'?2:0;
+    if(!down){atomic_fetch_and(&held,~bit);return bit&&atomic_load(&points_scope);}
+    if(!bit||!atomic_load(&points_scope))return 0;
+    if(!(atomic_fetch_or(&held,bit)&bit))points_queue(bit==1?1:2);return 1;
+}
+int dm_growth_points_pointer(int phase,int hit){
+    static int pressed,scope;static uint32_t generation;
+    if(phase==1){pressed=hit;scope=atomic_load(&points_scope);generation=dm_ui_gen();return hit!=0;}
+    if(phase==2){int old=pressed;pressed=0;if(old&&old==hit&&scope==atomic_load(&points_scope)&&generation==dm_ui_gen())points_queue(hit);return old!=0;}
+    return 0;
+}
 static char rendered_actions[GG_UI_ACTIONS][64];static unsigned rendered_generation;static int rendered_page;
 static pthread_mutex_t key_mu=PTHREAD_MUTEX_INITIALIZER;
 static int key_queue[64],key_read,key_write;
@@ -26,7 +48,7 @@ static _Atomic int scroll_events;
 void dm_growth_ui_scroll(int notches){if(dm_growth_ui_active())atomic_fetch_add(&scroll_events,notches);}
 // 切换保留页面与选择，只丢弃旧布局期间积累的输入。
 // Switching preserves the page/selection and discards input accumulated for the old layout.
-void dm_growth_ui_mode_leave(void){if(dm_growth_ui_active())atomic_store(&layout_rebuilt,1);pthread_mutex_lock(&key_mu);key_read=key_write=0;pthread_mutex_unlock(&key_mu);atomic_store(&pad_events,0);atomic_store(&scroll_events,0);}
+void dm_growth_ui_mode_leave(void){if(dm_growth_ui_active())atomic_store(&layout_rebuilt,1);pthread_mutex_lock(&key_mu);key_read=key_write=0;pthread_mutex_unlock(&key_mu);atomic_store(&pad_events,0);atomic_store(&scroll_events,0);atomic_store(&points_scope,0);atomic_store(&points_event,0);atomic_store(&points_reset,1);}
 static uint8_t *base(void){for(int i=0;i<g_nmod;i++)if(!strcmp(g_mod[i].name,"main"))return(uint8_t*)g_mod[i].base;return NULL;}
 static uint64_t find(uint64_t w,const char *name,int depth){
     if(!w||depth>14)return 0;const char *n=*(const char**)(w+8);if(n&&!strcmp(n,name))return w;
@@ -34,7 +56,22 @@ static uint64_t find(uint64_t w,const char *name,int depth){
     for(uint64_t i=0;i<count;i++){uint64_t r=find(*(uint64_t*)(ch+i*8),name,depth+1);if(r)return r;}return 0;
 }
 static int own(uint64_t w){const char *n=w?*(const char**)(w+8):NULL;return n&&!strncmp(n,"TouchGG_",8);}
-static void ui_show_ours(uint64_t w,int yes){if(!own(w))return;*(uint8_t*)(w+0x50)=yes!=0;*(uint8_t*)(w+0x51)=yes!=0;}
+static int points_panel_scope(uint64_t root){
+    if(dm_growth_ui_active()||dm_ui_unstable())return 0;
+    const char *blocked[]={"OptionsPanel","VideoOptionsPanel","ConfirmationModal","ButtonBindingModal","AdvancedStatsPanel"};
+    for(unsigned i=0;i<sizeof blocked/sizeof *blocked;i++){uint64_t p=dm_ui_top(root,blocked[i]);if(p&&*(uint8_t*)(p+0x50))return 0;}
+    uint64_t p=dm_ui_top(root,"SkillsTreePanel");if(p&&*(uint8_t*)(p+0x50))return 1;
+    p=dm_ui_top(root,"CharacterStatsPanel");return p&&*(uint8_t*)(p+0x50)?2:0;
+}
+uint64_t dm_growth_points_hit(uint64_t root,int x,int y){
+    int scope=points_panel_scope(root);if(!scope||scope!=atomic_load(&points_scope))return 0;
+    uint64_t p=dm_ui_top(root,scope==1?"SkillsTreePanel":"CharacterStatsPanel");const char *names[]={"TouchGG_PointToggle","TouchGG_PointLocate"};
+    for(int i=0;i<2;i++){uint64_t w=find(p,names[i],0);if(!w||!*(uint8_t*)(w+0x50)||!*(uint8_t*)(w+0x51))continue;
+        if(((int(*)(uint64_t,uint64_t))*(uint64_t*)(*(uint64_t*)w+0x48))(w,(uint64_t)(uint32_t)x|((uint64_t)(uint32_t)y<<32))&1)return w;}
+    return 0;
+}
+// 2 keeps a control visible but disabled, without changing original widgets.
+static void ui_show_ours(uint64_t w,int yes){if(!own(w))return;*(uint8_t*)(w+0x50)=yes!=0;*(uint8_t*)(w+0x51)=yes==1;}
 static void rect(uint64_t w,int x,int y,int width,int height){
     if(!own(w))return;int32_t *p=(int32_t*)(w+0x70),v[4]={x,y,width,height};if(!memcmp(p,v,sizeof v))return;
     memcpy(p,v,sizeof v);((void(*)(uint64_t))*(uint64_t*)(*(uint64_t*)w+0x10))(w);
@@ -64,6 +101,14 @@ int dm_growth_ui_key(int key,int down){
     if(down&&bit){atomic_store(&keyboard_focus,1);atomic_store(&last_input,1);pthread_mutex_lock(&key_mu);if(key_write-key_read<64)key_queue[key_write++%64]=bit;pthread_mutex_unlock(&key_mu);}return 1;
 }
 uint64_t dm_growth_ui_filter(uint64_t buttons,int32_t *lx,int32_t *ly,int32_t *rx,int32_t *ry){
+    uint64_t release=atomic_fetch_and(&points_release,buttons);buttons&=~release;
+    static uint64_t points_previous,points_eaten;uint64_t shortcuts=buttons&(DM_BTN_X|DM_BTN_LS);
+    if(atomic_load(&points_scope)&&!dm_growth_ui_active()){
+        uint64_t pressed=shortcuts&~points_previous;if(pressed&DM_BTN_X)points_queue(1);else if(pressed&DM_BTN_LS)points_queue(2);points_eaten|=shortcuts;
+        // Also quarantine Confirm/Bind/Assign-All in this shortcut sample.
+        buttons&=~atomic_load(&points_release);
+    }
+    points_previous=shortcuts;points_eaten&=buttons;buttons&=~points_eaten;
     static uint64_t previous,eaten;static int was,axis,held_frames,scroll_frames;int on=dm_growth_ui_active();
     if(on){
         uint64_t b=buttons;if(*ly>16000)b|=DM_BTN_UP;else if(*ly< -16000)b|=DM_BTN_DOWN;
@@ -81,6 +126,8 @@ uint64_t dm_growth_ui_filter(uint64_t buttons,int32_t *lx,int32_t *ly,int32_t *r
 }
 void dm_growth_ui_on_message(const char *cat,const char *act,const char *arg){
     if(!cat||!act||!arg||strcmp(cat,"PanelManager")||strcmp(act,"ClosePanel"))return;
+    if(!strcmp(arg,"TouchGG_PointToggle")){points_queue(1);return;}
+    if(!strcmp(arg,"TouchGG_PointLocate")){points_queue(2);return;}
     if(!strcmp(arg,"TouchGG_Back")){dm_growth_ui_action("back");return;}
     if(!strncmp(arg,"TouchGG_Action",14)){
         int index=atoi(arg+14);const gg_ui_view *v=dm_growth_ui_view();if(index>=0&&index<v->count&&v->page==rendered_page&&v->generation==rendered_generation&&v->buttons[index].enabled&&!strcmp(rendered_actions[index],v->buttons[index].action)){
@@ -99,7 +146,7 @@ static void row_image(uint64_t w,int slot,int item){
 }
 static void points_pump(uint64_t root);
 void dm_growth_ui_pump(uint64_t root){
-    if(!root||!base()||dm_ui_unstable())return;atomic_store(&ready,1);void dm_growth_update(uint64_t);dm_growth_update(root);dm_growth_ui_tick();points_pump(root);
+    if(!root||!base()||dm_ui_unstable()){atomic_store(&points_scope,0);atomic_store(&points_event,0);return;}atomic_store(&ready,1);void dm_growth_update(uint64_t);dm_growth_update(root);dm_growth_ui_tick();points_pump(root);
     uint64_t p=dm_ui_top(root,"VideoOptionsPanel"),w=p?find(p,"TouchGG_Modal",0):0;
     if(p&&*(uint8_t*)(p+0x50))text(find(p,"TouchGG_EntryStatus",0),dm_growth_ui_status_text());
     const char *notice=dm_growth_ui_notice();static dm_wref notice_refs[3];int placed=0;
@@ -197,18 +244,77 @@ static void point_badges(uint64_t w,const gg_points_view *v,int depth){
     }
     for(uint64_t i=0;i<count;i++)point_badges(*(uint64_t*)(children+8*i),v,depth+1);
 }
+static uint64_t skill_button(uint64_t w,int id,int depth,int visible){
+    if(!w||depth>14||(visible&&!*(uint8_t*)(w+0x50)))return 0;
+    if(dm_widget_is(base(),w,DM_VT_BUTTON)&&*(uint64_t*)(w+0x558)==0xc50d69aa61850d12ull&&*(uint64_t*)(w+0x568)&&**(int32_t**)(w+0x568)==id)return w;
+    uint64_t ch=*(uint64_t*)(w+0x58),n=*(uint64_t*)(w+0x60);if(!ch||n>256)return 0;
+    for(uint64_t i=0;i<n;i++){uint64_t r=skill_button(*(uint64_t*)(ch+8*i),id,depth+1,visible);if(r)return r;}return 0;
+}
+static int skill_tab(uint64_t panel,int id){
+    // skilldesc pages are not UI indices (Sorceress Fire is page 1,
+    // native Tab2). Inspect every class tab's bound skill, including hidden
+    // containers; only the later focus lookup requires visibility.
+    for(int i=0;i<3;i++){char name[16];snprintf(name,sizeof name,"Tab%d",i);
+        if(skill_button(find(panel,name,0),id,0,0))return i;}
+    return -1;
+}
+static void point_controls(uint64_t panel,const gg_points_view *v,int attributes){
+    int enabled=attributes?v->stat_enabled:v->skill_enabled,next=attributes?v->next_stat:v->next_skill;
+    int dm_padmode_current(void),dm_padmode_kbd(void);int pad=dm_padmode_current()&&!dm_padmode_kbd(),keyboard=dm_padmode_kbd();
+    const char *names[]={"TouchGG_PointToggle","TouchGG_PointLocate"};
+    for(int i=0;i<2;i++){
+        uint64_t w=find(panel,names[i],0);int show=v->active&&(!i||enabled);ui_show_ours(w,show?(!i||next>=0?1:2):0);
+        uint64_t label=find(w,"TouchGG_PointLabel",0);char caption[256];
+        snprintf(caption,sizeof caption,"%s%s",keyboard?(i?"L · ":"T · "):"",dm_growth_text(i?"dmGrowthLocateNext":enabled?"dmGrowthTemplateOn":"dmGrowthTemplateOff"));text(label,caption);
+        ui_show_ours(find(w,"TouchGG_PointGlyph",0),show&&pad);
+    }
+}
 static void points_pump(uint64_t root){
-    uint64_t skills=dm_ui_top(root,"SkillsTreePanel"),stats=dm_ui_top(root,"CharacterStatsPanel");if(!(skills&&*(uint8_t*)(skills+0x50))&&!(stats&&*(uint8_t*)(stats+0x50)))return;
-    // The live sample updates at five Hz. Reuse only value snapshots between
-    // samples; widget pointers are always resolved again on the current tree.
+    int scope=points_panel_scope(root);static int last_scope,pending_skill=-1,pending_tries;
+    if(scope!=last_scope||atomic_exchange(&points_reset,0)){pending_skill=-1;last_scope=scope;atomic_store(&points_refresh,1);}
+    if(!scope){atomic_store(&points_scope,0);atomic_store(&points_event,0);return;}
+    uint64_t panel=dm_ui_top(root,scope==1?"SkillsTreePanel":"CharacterStatsPanel");
     static gg_points_view cached;static uint64_t updated;static int language=-1;uint64_t dm_guest_frame(void);uint64_t frame=dm_guest_frame();
-    if(!updated||frame<updated||frame-updated>=12||language!=dm_lang_index()){dm_growth_points_view(&cached);updated=frame;language=dm_lang_index();}
-    const gg_points_view v=cached;
-    if(skills&&*(uint8_t*)(skills+0x50)){point_badges(skills,&v,0);uint64_t summary=find(skills,"TouchGG_PointsSummary",0);ui_show_ours(summary,v.active);if(v.active){char detail[2048];snprintf(detail,sizeof detail,"%s",v.summary);uint64_t fm=*(uint64_t*)(root+0xd0),fw=fm?*(uint64_t*)(fm+0x190):0;
-        if(fw&&*(uint64_t*)(fw+0x558)==0xc50d69aa61850d12ull&&*(uint64_t*)(fw+0x568)){int selected=**(int32_t**)(fw+0x568);if(selected>=0&&selected<GG_MAX_SKILLS)for(size_t i=0;i<GG_SKILL_COUNT;i++)if(gg_skill_texts[i].id==selected){size_t used=strlen(detail);snprintf(detail+used,sizeof detail-used,dm_growth_text("dmGrowthSelectedSkill"),dm_growth_text(gg_skill_texts[i].name),v.learned[selected],v.targets[selected],v.bonuses[selected]);break;}}
-        text(summary,detail);}}
-    if(stats&&*(uint8_t*)(stats+0x50)){uint64_t summary=find(stats,"TouchGG_PointsSummary",0);ui_show_ours(summary,v.active);if(v.active)text(summary,v.attribute_summary);
-        for(int i=-1;i<4;i++){const char *value=i<0?v.attribute_budget:v.stats[i];const char *newline=strchr(value,'\n');char first[384];size_t length=newline?(size_t)(newline-value):strlen(value);if(length>=sizeof first)length=sizeof first-1;memcpy(first,value,length);first[length]=0;
-            for(int part=0;part<2;part++){char name[48];if(i<0)snprintf(name,sizeof name,"TouchGG_StatBudget%d",part+1);else snprintf(name,sizeof name,"TouchGG_Stat%dLine%d",i,part);uint64_t row=find(stats,name,0);ui_show_ours(row,v.active);if(v.active)text(row,part?(newline?newline+1:""):first);}
-        }}
+    if(!updated||frame<updated||frame-updated>=12||language!=dm_lang_index()||atomic_exchange(&points_refresh,0)){
+        dm_growth_points_view(&cached);updated=frame;language=dm_lang_index();
+    }
+    uint32_t generation=dm_ui_gen();uint64_t event=atomic_exchange(&points_event,0);
+    atomic_store(&points_generation,generation);atomic_store(&points_scope,cached.active?scope:0);
+    if(cached.active&&(uint32_t)(event>>32)==generation&&((event>>8)&255)==(unsigned)scope){
+        int action=event&255;
+        if(action==1){dm_growth_points_toggle(scope==2);dm_growth_points_view(&cached);pending_skill=-1;}
+        else if(action==2&&scope==1&&cached.skill_enabled&&cached.next_skill>=0){
+            pending_skill=cached.next_skill;pending_tries=0;
+            int index=skill_tab(panel,pending_skill);
+            if(index>=0){char tab[16];snprintf(tab,sizeof tab,"%d",index);
+                void dm_ui_send(const char*,const char*,const char*);dm_ui_send("SkillsTreePanelMessage","ActivateTab",tab);}
+            else pending_skill=-1;
+        }else if(action==2&&scope==2&&cached.stat_enabled&&cached.next_stat>=0){
+            const char *names[]={"StrengthPointButton","DexPointButton","VitalityPointButton","EnergyPointButton"};
+            dm_ui_focus_widget_now(find(panel,names[cached.next_stat],0));
+        }
+    }
+    const gg_points_view v=cached;point_controls(panel,&v,scope==2);
+    if(scope==1){
+        if(pending_skill>=0){
+            if(!v.active||!v.skill_enabled||v.next_skill!=pending_skill||++pending_tries>30)pending_skill=-1;
+            else {uint64_t w=skill_button(panel,pending_skill,0,1);if(w&&dm_ui_focus_widget_now(w))pending_skill=-1;}
+        }
+        gg_points_view visible=v;visible.active=v.active&&v.skill_enabled;point_badges(panel,&visible,0);
+        uint64_t summary=find(panel,"TouchGG_PointsSummary",0),detail=find(panel,"TouchGG_PointDetail",0);char selected[1024]={0};
+        if(visible.active){uint64_t fm=*(uint64_t*)(root+0xd0),fw=fm?*(uint64_t*)(fm+0x190):0;
+            if(dm_widget_is(base(),fw,DM_VT_BUTTON)&&*(uint64_t*)(fw+0x558)==0xc50d69aa61850d12ull&&*(uint64_t*)(fw+0x568))dm_growth_skill_detail(**(int32_t**)(fw+0x568),selected,sizeof selected);
+        }
+        // The original skill tooltip occupies the right column. Show selected
+        // advice in the left column, replacing (not stacking over) the overview.
+        ui_show_ours(summary,visible.active&&!*selected);ui_show_ours(detail,visible.active&&*selected);
+        if(visible.active){text(summary,v.summary);rect(detail,-440,200,415,1100);text(detail,selected);}
+    }else{
+        int show=v.active&&v.stat_enabled;uint64_t summary=find(panel,"TouchGG_PointsSummary",0);ui_show_ours(summary,show);if(show){rect(summary,1400,20,1270,145);text(summary,v.attribute_summary);}
+        for(int i=-1;i<4;i++){
+            const char *value=i<0?v.attribute_budget:v.stats[i],*newline=strchr(value,'\n');char first[384];size_t length=newline?(size_t)(newline-value):strlen(value);if(length>=sizeof first)length=sizeof first-1;memcpy(first,value,length);first[length]=0;
+            for(int part=0;part<2;part++){char name[48];if(i<0)snprintf(name,sizeof name,"TouchGG_StatBudget%d",part+1);else snprintf(name,sizeof name,"TouchGG_Stat%dLine%d",i,part);uint64_t row=find(panel,name,0);ui_show_ours(row,show);if(show)text(row,part?(newline?newline+1:""):first);}
+            if(i>=0){char name[48],reason[256];snprintf(name,sizeof name,"TouchGG_Stat%dReason",i);uint64_t row=find(panel,name,0);ui_show_ours(row,show);if(show){dm_growth_attribute_detail(i,reason,sizeof reason);text(row,reason);}}
+        }
+    }
 }

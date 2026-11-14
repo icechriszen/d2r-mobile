@@ -7,6 +7,10 @@ static int active=1, forwarded, down_hit, releases;
 int dm_growth_ui_active(void){return active;}
 uint64_t dm_growth_ui_modal(uint64_t root){(void)root;return active?panel:0;}
 int dm_growth_ui_key(int k,int d){(void)k;(void)d;return 0;}
+uint64_t dm_growth_points_hit(uint64_t root,int x,int y){(void)root;(void)x;(void)y;return 0;}
+int dm_growth_points_pointer(int phase,int hit){(void)phase;(void)hit;return 0;}
+static int focus_moves;
+int dm_ui_hover_now(int x,int y){assert(x>=1450&&x<1540&&y>=110&&y<190);focus_moves++;return 1;}
 int dm_growth_ui_close_pointer(int phase,int hit){if(phase==1){down_hit=hit;return hit;}if(phase==2){int captured=down_hit;down_hit=0;if(captured&&hit)releases++;return captured;}return 0;}
 int dm_sync_ui_active(void){return 0;}
 uint64_t dm_sync_ui_modal(uint64_t r){(void)r;return 0;}
@@ -48,6 +52,10 @@ int main(void){
  *(uint8_t*)(close_widget+0x50)=0;assert(!growth_close_at(root,x,y));*(uint8_t*)(close_widget+0x50)=1;
  *(uint8_t*)(close_widget+0x51)=0;assert(!growth_close_at(root,x,y));*(uint8_t*)(close_widget+0x51)=1;
  active=0;assert(!growth_close_at(root,x,y));active=1;
+ dm_cursor_set_screen(.25f,.25f,1,1);assert(atomic_load(&g_req));atomic_store(&g_up_hold,1);
+ assert(dm_ui_focus_widget_now(close_widget));assert(focus_moves==1&&forwarded==0);
+ assert(!atomic_load(&g_req)&&!atomic_load(&g_up_hold)); // never pin the physical controller or gate its next Confirm
+ uint64_t detached=widget("Detached",0,0,20,20);assert(!dm_ui_focus_widget_now(detached));assert(focus_moves==1);
  puts("growth mobile header: native hit, snap, press/release and hidden/disabled guards passed");
  return 0;
 }

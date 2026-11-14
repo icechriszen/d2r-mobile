@@ -552,6 +552,12 @@ static uint64_t growth_close_at(uint64_t root, int x, int y) {
         (uint64_t)(uint32_t)x | ((uint64_t)(uint32_t)y << 32)) & 1) ? close : 0;
 }
 static void ui_send_mouse_arg(module_t *m, uint64_t root, uint64_t act, int x, int y, int arg) {   // 负载 +4 / +8 = 光标，+0x10 = 滚轮量（120 一格）/ 键码（VK） | Payload +4 / +8 = cursor, +0x10 = wheel amount (120 per notch) / key code (VK)
+    if(!dm_sync_ui_active()&&!dm_growth_ui_active()){
+        uint64_t w=dm_growth_points_hit(root,x,y);const char *name=w?*(const char**)(w+8):NULL;
+        int id=name?(!strcmp(name,"TouchGG_PointToggle")?1:2):0;
+        int phase=act==ui_hash("LeftMouseButtonDown")?1:act==ui_hash("LeftMouseButtonUp")?2:0;
+        if(dm_growth_points_pointer(phase,id))return;
+    }
     if(dm_sync_ui_active()){
         if(act==ui_hash("KeyDown")||act==ui_hash("KeyUp")){dm_sync_ui_key(arg,act==ui_hash("KeyDown"));return;}
         uint64_t cloud=dm_sync_ui_modal(root);if(!cloud)return;
@@ -913,6 +919,7 @@ static int slider_arrow(module_t *m, uint64_t root, int *x, int *y, int W, int H
 }
 static void slot_center(uint64_t w, int *x, int *y, int vw, int vh, int cells);
 static int ui_snap(module_t *m, uint64_t root, int *x, int *y) {   // 0 周围没有可点控件 / 1 本来就在可点控件上 / 2 已挪到最近的可点控件上 / 6 压着被上层面板盖住的可点控件：不点 | 0 no clickable widget nearby / 1 already on a clickable widget / 2 moved to the nearest clickable widget / 6 on a clickable widget covered by an upper panel: do not click
+    uint64_t point=dm_growth_points_hit(root,*x,*y);if(point){dm_wref_set(&g_click,point);g_click_name=*(const char**)(point+8);return 1;}
     uint64_t close = growth_close_at(root, *x, *y);
     if (close) { dm_wref_set(&g_click, close); g_click_name = "TouchGG_Back"; return 1; }
     int32_t w = *(int32_t *)(m->base + 0x211da38), h = *(int32_t *)(m->base + 0x211da3c); if (w <= 0 || h <= 0) return 0;
@@ -1139,6 +1146,7 @@ static int pg_near(uint64_t root, int x, int y, int vh) {   // 这一点在哪�
     return 0;
 }
 static int ui_classify(module_t *m, uint64_t root, int x, int y, char *hit, size_t hn) {   // 1 物品区 / 2 页签 / 0 面板内其它控件 / 3 面板外 / 9 模态框外 | 1 item area / 2 tab / 0 other widget inside the panel / 3 outside the panel / 9 outside a modal
+    uint64_t point=dm_growth_points_hit(root,x,y);if(point){g_inside_owner="";atomic_store(&g_bd_hit,0);atomic_store(&g_close_down,0);snprintf(hit,hn,"%s",*(const char**)(point+8));return 0;}
     if (g_cls_out) { g_cls_out = 0; const char *on = "";
         if (modal_top(m, root, &on)) { snprintf(hit, hn, "模态框外 %s", on); g_modal_name = on; return 9; }
         g_inside_owner = ""; atomic_store(&g_bd_hit, 0); atomic_store(&g_close_down, 0); snprintf(hit, hn, "（界面矩形外）"); return 3; }
@@ -2543,6 +2551,18 @@ static int ui_widget_center(uint64_t t, int w, int h, float *nx, float *ny) {
     sx /= n; sy /= n; double best = 1e18; int bx = 0, by = 0;
     for (int j = 0; j < GY; j++) for (int i = 0; i < GX; i++) if (on[j][i]) { double x = (i + 0.5) * w / GX, y = (j + 0.5) * h / GY, d = (x - sx) * (x - sx) + (y - sy) * (y - sy); if (d < best) { best = d; bx = (int)x; by = (int)y; } }
     *nx = (float)((bx + 0.5) / w); *ny = (float)((by + 0.5) / h); return 1;
+}
+int dm_ui_focus_widget_now(uint64_t widget){
+    module_t *m=main_module();if(!m||!widget||dm_ui_unstable()||!ui_alive(widget)||!*(uint8_t*)(widget+0x50))return 0;
+    int w=*(int32_t*)(m->base+0x211da38),h=*(int32_t*)(m->base+0x211da3c);float nx,ny;
+    if(w<1||h<1||!ui_widget_center(widget,w,h,&nx,&ny))return 0;
+    // A Locate action is a one-shot native focus move, not a touch gesture.
+    // Leaving g_req armed makes the touch cursor keep reclaiming the physical
+    // pad's position and can withhold Confirm when another panel/modal opens.
+    // Mac's touch sampler happened to clear it on the next sample; Android's
+    // physical-pad path deliberately skips that sampler.
+    atomic_store(&g_up_hold,0);dm_cursor_clear();
+    return dm_ui_hover_now((int)(nx*w),(int)(ny*h));
 }
 static void ui_watch_pump(void) {   // 主线程，每帧；只在盯着的时候干活 | Main thread, every frame; only does work while watching something
     if (!atomic_load(&g_wn_on)) return;

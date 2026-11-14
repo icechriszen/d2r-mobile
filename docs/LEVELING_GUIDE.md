@@ -26,6 +26,18 @@ iOS and Android retain mobile layouts with either touch or a controller. Connect
 
 Use taps/swipes, mouse clicks/hover/wheel, arrow keys/Tab/Enter/Esc, or the game's controller confirm/back mapping. Back returns one page at a time. Closing the guide returns to Custom settings. Navigation to the original Skill Tree or Character screen preserves the original Apply/Discard decision.
 
+On the original **Skill Tree** and **Character** screens:
+
+| Action | Touch / mouse | Keyboard | Controller |
+|---|---|---|---|
+| Show or hide this template | Template button | T | X |
+| Select the recommended next point | Locate Next Point button | L | Press the left stick (L3) |
+| Allocate points after locating | Use the original skill or attribute control | Hold J (the default Confirm binding) | Hold the game's Confirm button (A by default) |
+
+Locate only changes the selected control; it never spends points. Release the Locate button, then hold Confirm until the game's allocation completes. A short Confirm press does not allocate points. The original right-stick action remains available for assigning all remaining attribute points; it is not the Locate shortcut. When no legal next allocation is available, Locate cannot execute. Template visibility is stored per character on this device and is not shared through goal sync.
+
+Android also checks active physical presentation displays so a mirrored HDMI sink can use the desktop presentation even when the activity remains on the primary display. Drivers that omit display-product information may require the activity to run on the secondary display. External-display acceptance remains device-specific.
+
 ## Configuring goal sync
 
 Follow the [R2 service guide](../services/save-sync/README.md) to deploy your own private service and connect devices. Goal sync reuses device credentials and secure storage; no Cloudflare management key belongs in an app.

@@ -371,7 +371,9 @@ static void stat_highlight(uint64_t panel, const gg_points_view *view) {
     for (int i=0;i<4;i++) {
         uint64_t edge=find(panel,edges[i],0);
         if (visible) rect(edge,boxes[i][0],boxes[i][1],boxes[i][2],boxes[i][3]);
-        ui_show_ours(edge,visible?2:0);
+        // Disabled rectangles are skipped by the game renderer. These plain
+        // widgets sit entirely outside the native button's hit rectangle.
+        ui_show_ours(edge,visible);
     }
 }
 

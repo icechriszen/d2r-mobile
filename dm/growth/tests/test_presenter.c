@@ -82,7 +82,7 @@ static void stat_locate_test(void){
         dm_growth_points_pointer(1,0);dm_growth_points_pointer(2,0);
         stat_highlight((uint64_t)panel,&view);
         for(int e=0;e<4;e++){
-            assert(((uint8_t*)edges[e])[0x50]&&!((uint8_t*)edges[e])[0x51]);
+            assert(((uint8_t*)edges[e])[0x50]&&((uint8_t*)edges[e])[0x51]);
             const int32_t *b=(const int32_t*)((uint8_t*)edges[e]+0x70);
             int x=523,y=333+57*i;
             assert(b[2]>0&&b[3]>0);

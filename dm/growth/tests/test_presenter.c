@@ -75,23 +75,23 @@ static void stat_locate_test(void){
         children[i]=(uint64_t)buttons[i];buttons[i][1]=(uint64_t)stat_buttons[i];
         ((uint8_t*)buttons[i])[0x50]=((uint8_t*)buttons[i])[0x51]=1;
         int32_t *xy=(int32_t*)((uint8_t*)buttons[i]+0x70);
-        xy[0]=512+2*i;xy[1]=333+57*i;
+        xy[0]=512+2*i;xy[1]=333+57*i;xy[2]=i?100:0;xy[3]=i?98:0;
     }
     for(int i=0;i<4;i++){
-        located_stat=view.next_stat=i;
+        view.next_stat=i;
         stat_highlight((uint64_t)layer,&view);
         assert(((uint8_t*)marker)[0x50]&&!((uint8_t*)marker)[0x51]);
-        assert(image[0]==512+2*i&&image[1]==333+57*i&&image[2]==115&&image[3]==110);
+        assert(image[0]==503+2*i&&image[1]==324+57*i);
+        assert(image[2]==(i?118:124)&&image[3]==(i?116:122));
+        dm_growth_points_pointer(1,0);dm_growth_points_pointer(2,0);
+        stat_highlight((uint64_t)layer,&view);
+        assert(((uint8_t*)marker)[0x50]&&!((uint8_t*)marker)[0x51]);
     }
     view.next_stat=-1;stat_highlight((uint64_t)layer,&view);
-    assert(located_stat==-1&&!((uint8_t*)marker)[0x50]);
-    located_stat=view.next_stat=1;view.stat_enabled=0;stat_highlight((uint64_t)layer,&view);
-    assert(located_stat==-1&&!((uint8_t*)marker)[0x50]);
-    atomic_store(&points_scope,2);atomic_store(&points_generation,generation);
-    assert(dm_growth_points_pointer(1,POINT_LOCATE)&&dm_growth_points_pointer(2,POINT_LOCATE));
-    assert((atomic_exchange(&points_event,0)&255)==POINT_POINTER_LOCATE);
-    located_stat=2;assert(!dm_growth_points_pointer(1,0)&&located_stat==-1);
-    puts("PASS: Locate follows each original stat button; marker is visible without pointer capture and clears on input, no points or disabled template");
+    assert(!((uint8_t*)marker)[0x50]);
+    view.next_stat=1;view.stat_enabled=0;stat_highlight((uint64_t)layer,&view);
+    assert(!((uint8_t*)marker)[0x50]);
+    puts("PASS: all four stat recommendations retain their border after input release and movement; hidden when disabled or out of points");
 }
 
 int main(void){

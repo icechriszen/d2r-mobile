@@ -26,11 +26,9 @@ for rel,skills in [('controller/skillstreepanelhd.json',True),('controller/chara
             original_children = rendered[name]['children'][:-1]
             assert dict(rendered[name], children=original_children) == node
             marker = rendered[name]['children'][-1]
-            assert marker['name']=='TouchGG_StatHighlight' and marker['type']=='ImageWidget'
+            assert marker['name']=='TouchGG_StatHighlight' and marker['type']=='NineTileImageWidget'
             assert marker['fields']['enabled'] is False and marker['fields']['visible'] is False
-            for button in original_children:
-                if button.get('name','').endswith('PointButton'):
-                    assert marker['fields']['filename']==button['fields']['focusIndicatorFilename']
+            assert marker['fields']['filename']==by_name['TouchGG_Selection']['fields']['filename']
         elif name!='CounterTemplate':assert rendered[name]==node,name
     buttons=[n for n in nodes(after) if n.get('name') in ('TouchGG_PointToggle','TouchGG_PointLocate')]
     assert len(buttons)==2

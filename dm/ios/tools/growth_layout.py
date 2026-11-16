@@ -73,14 +73,16 @@ def points(source, skills):
         detail=_text('TouchGG_PointDetail',{'x':-440,'y':200,'width':415,'height':1100})
         detail['fields']['style/pointSize']=30
         return _insert(source,[_text('TouchGG_PointsSummary',{'x':-440,'y':200,'width':415,'height':1100}),detail,*_point_controls(1830,90)])
-    # Use the same coordinate space and hover artwork as the native stat buttons.
+    # Keep the guide border in the same coordinate space as the native stat buttons.
     # The indicator is purely decorative. The original "+" retains all input.
     import touch_layout
     level_up = touch_layout._widget_block(source, 'LevelUpInfo')
     indicator = {
-        'type': 'ImageWidget', 'name': 'TouchGG_StatHighlight',
-        'fields': {'rect': {'x': 99999, 'y': 0}, 'visible': False, 'enabled': False,
-                   'filename': 'Controller/HoverImages/LevelUpButton_Hover'},
+        'type': 'NineTileImageWidget', 'name': 'TouchGG_StatHighlight',
+        'fields': {'rect': {'x': 99999, 'y': 0, 'width': 124, 'height': 122},
+                   'visible': False, 'enabled': False, 'tileScale': 0.4,
+                   'backgroundColor': [0, 0, 0, 0],
+                   'filename': 'Controller/PANEL/ControllerSelector/ControllerSelectorBorder'},
     }
     source = source.replace(level_up, _insert(level_up, [indicator]), 1)
     children=[_text('TouchGG_PointsSummary',{'x':1400,'y':20,'width':1270,'height':145})]

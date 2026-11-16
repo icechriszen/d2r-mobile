@@ -63,34 +63,36 @@ static void scroll_test(void){
 static void marker_layout_changed(uint64_t widget){(void)widget;}
 
 static void stat_locate_test(void){
-    uint64_t layer[32]={0}, marker[32]={0}, buttons[4][32]={0}, children[5];
-    uint64_t vtable[3]={0,0,(uint64_t)marker_layout_changed};
-    marker[0]=(uint64_t)vtable;marker[1]=(uint64_t)"TouchGG_StatHighlight";
-    layer[1]=(uint64_t)"LevelUpInfo";layer[0x58/8]=(uint64_t)children;layer[0x60/8]=5;
-    children[4]=(uint64_t)marker;
+    uint64_t panel[32]={0},layer[32]={0},edges[4][32]={0},buttons[4][32]={0};
+    uint64_t root_children[5]={(uint64_t)layer},native_buttons[4],vt[3]={0,0,(uint64_t)marker_layout_changed};
+    const char *names[]={"TouchGG_StatFrameTop","TouchGG_StatFrameBottom","TouchGG_StatFrameLeft","TouchGG_StatFrameRight"};
+    panel[0x58/8]=(uint64_t)root_children;panel[0x60/8]=5;
+    layer[1]=(uint64_t)"LevelUpInfo";layer[0x58/8]=(uint64_t)native_buttons;layer[0x60/8]=4;
+    ((int32_t*)layer)[0x70/4]=11;
     gg_points_view view={.active=1,.stat_enabled=1};
-    int32_t *image=(int32_t*)((uint8_t*)marker+0x70);
-    image[2]=115;image[3]=110;
     for(int i=0;i<4;i++){
-        children[i]=(uint64_t)buttons[i];buttons[i][1]=(uint64_t)stat_buttons[i];
+        root_children[i+1]=(uint64_t)edges[i];edges[i][0]=(uint64_t)vt;edges[i][1]=(uint64_t)names[i];
+        native_buttons[i]=(uint64_t)buttons[i];buttons[i][1]=(uint64_t)stat_buttons[i];
         ((uint8_t*)buttons[i])[0x50]=((uint8_t*)buttons[i])[0x51]=1;
         int32_t *xy=(int32_t*)((uint8_t*)buttons[i]+0x70);
-        xy[0]=512+2*i;xy[1]=333+57*i;xy[2]=i?100:0;xy[3]=i?98:0;
+        xy[0]=512;xy[1]=333+57*i;xy[2]=106;xy[3]=104;
     }
     for(int i=0;i<4;i++){
-        view.next_stat=i;
-        stat_highlight((uint64_t)layer,&view);
-        assert(((uint8_t*)marker)[0x50]&&!((uint8_t*)marker)[0x51]);
-        assert(image[0]==503+2*i&&image[1]==324+57*i);
-        assert(image[2]==(i?118:124)&&image[3]==(i?116:122));
+        view.next_stat=i;stat_highlight((uint64_t)panel,&view);
         dm_growth_points_pointer(1,0);dm_growth_points_pointer(2,0);
-        stat_highlight((uint64_t)layer,&view);
-        assert(((uint8_t*)marker)[0x50]&&!((uint8_t*)marker)[0x51]);
+        stat_highlight((uint64_t)panel,&view);
+        for(int e=0;e<4;e++){
+            assert(((uint8_t*)edges[e])[0x50]&&!((uint8_t*)edges[e])[0x51]);
+            const int32_t *b=(const int32_t*)((uint8_t*)edges[e]+0x70);
+            int x=523,y=333+57*i;
+            assert(b[2]>0&&b[3]>0);
+            assert(b[0]+b[2]<=x||b[0]>=x+106||b[1]+b[3]<=y||b[1]>=y+104);
+        }
     }
-    view.next_stat=-1;stat_highlight((uint64_t)layer,&view);
-    assert(!((uint8_t*)marker)[0x50]);
-    view.next_stat=1;view.stat_enabled=0;stat_highlight((uint64_t)layer,&view);
-    assert(!((uint8_t*)marker)[0x50]);
+    view.next_stat=-1;stat_highlight((uint64_t)panel,&view);
+    for(int e=0;e<4;e++)assert(!((uint8_t*)edges[e])[0x50]);
+    view.next_stat=1;view.stat_enabled=0;stat_highlight((uint64_t)panel,&view);
+    for(int e=0;e<4;e++)assert(!((uint8_t*)edges[e])[0x50]);
     puts("PASS: all four stat recommendations retain their border after input release and movement; hidden when disabled or out of points");
 }
 

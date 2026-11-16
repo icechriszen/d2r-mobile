@@ -349,20 +349,30 @@ static const char *const stat_buttons[] = {
 // Resolve the live button every frame so a mode change cannot retain a stale widget.
 static void stat_highlight(uint64_t panel, const gg_points_view *view) {
     uint64_t layer = find(panel, "LevelUpInfo", 0);
-    uint64_t marker = find(layer, "TouchGG_StatHighlight", 0);
     int stat = view->next_stat;
     uint64_t button = view->active && view->stat_enabled && stat >= 0 && stat < 4
                        ? find(layer, stat_buttons[stat], 0) : 0;
     int visible = button && *(uint8_t *)(button + 0x50) && *(uint8_t *)(button + 0x51);
-    if (marker && visible) {
+    int x=0, y=0, width=0, height=0;
+    if (visible) {
+        const int32_t *origin = (const int32_t *)(layer + 0x70);
         const int32_t *bounds = (const int32_t *)(button + 0x70);
-        // Auto-sized native buttons may not expose their intrinsic sprite size
-        // in the layout rect. Use the CharacterSheet V2 button's HD frame then.
-        int width = bounds[2] > 0 ? bounds[2] : 106;
-        int height = bounds[3] > 0 ? bounds[3] : 104;
-        rect(marker, bounds[0] - 9, bounds[1] - 9, width + 18, height + 18);
+        x = origin[0] + bounds[0]; y = origin[1] + bounds[1];
+        width = bounds[2]; height = bounds[3];
+        visible = width > 0 && height > 0;
     }
-    ui_show_ours(marker, visible ? 2 : 0);
+    const int gap=3, stroke=6, outer=gap+stroke;
+    const char *const edges[]={"TouchGG_StatFrameTop","TouchGG_StatFrameBottom",
+                               "TouchGG_StatFrameLeft","TouchGG_StatFrameRight"};
+    const int boxes[][4]={
+        {x-outer,y-outer,width+2*outer,stroke}, {x-outer,y+height+gap,width+2*outer,stroke},
+        {x-outer,y-gap,stroke,height+2*gap}, {x+width+gap,y-gap,stroke,height+2*gap}
+    };
+    for (int i=0;i<4;i++) {
+        uint64_t edge=find(panel,edges[i],0);
+        if (visible) rect(edge,boxes[i][0],boxes[i][1],boxes[i][2],boxes[i][3]);
+        ui_show_ours(edge,visible?2:0);
+    }
 }
 
 static void points_pump(uint64_t root){

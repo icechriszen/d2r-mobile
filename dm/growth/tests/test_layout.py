@@ -22,14 +22,7 @@ for rel,skills in [('controller/skillstreepanelhd.json',True),('controller/chara
     originals={n['name']:n for n in before['children']}
     rendered={n['name']:n for n in after['children']}
     for name,node in originals.items():
-        if name=='LevelUpInfo' and not skills:
-            original_children = rendered[name]['children'][:-1]
-            assert dict(rendered[name], children=original_children) == node
-            marker = rendered[name]['children'][-1]
-            assert marker['name']=='TouchGG_StatHighlight' and marker['type']=='NineTileImageWidget'
-            assert marker['fields']['enabled'] is False and marker['fields']['visible'] is False
-            assert marker['fields']['filename']==by_name['TouchGG_Selection']['fields']['filename']
-        elif name!='CounterTemplate':assert rendered[name]==node,name
+        if name!='CounterTemplate':assert rendered[name]==node,name
     buttons=[n for n in nodes(after) if n.get('name') in ('TouchGG_PointToggle','TouchGG_PointLocate')]
     assert len(buttons)==2
     for b in buttons:
@@ -42,5 +35,8 @@ for rel,skills in [('controller/skillstreepanelhd.json',True),('controller/chara
     else:
         for name in ('StrengthPointButton','DexPointButton','VitalityPointButton','EnergyPointButton'):
             assert native._widget_block(result,name)==native._widget_block(source,name)
+        for side in ('Top','Bottom','Left','Right'):
+            edge=rendered['TouchGG_StatFrame'+side]
+            assert edge['type']=='RectangleWidget' and 'onClickMessage' not in edge['fields']
         for i in range(4):assert f'TouchGG_Stat{i}Reason' in rendered
 print('PASS: original allocation/navigation controls preserved; badges bind class counters; independent template messages; tooltip-safe details')

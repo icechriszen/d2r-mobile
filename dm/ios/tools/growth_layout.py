@@ -73,18 +73,6 @@ def points(source, skills):
         detail=_text('TouchGG_PointDetail',{'x':-440,'y':200,'width':415,'height':1100})
         detail['fields']['style/pointSize']=30
         return _insert(source,[_text('TouchGG_PointsSummary',{'x':-440,'y':200,'width':415,'height':1100}),detail,*_point_controls(1830,90)])
-    # Keep the guide border in the same coordinate space as the native stat buttons.
-    # The indicator is purely decorative. The original "+" retains all input.
-    import touch_layout
-    level_up = touch_layout._widget_block(source, 'LevelUpInfo')
-    indicator = {
-        'type': 'NineTileImageWidget', 'name': 'TouchGG_StatHighlight',
-        'fields': {'rect': {'x': 99999, 'y': 0, 'width': 124, 'height': 122},
-                   'visible': False, 'enabled': False, 'tileScale': 0.4,
-                   'backgroundColor': [0, 0, 0, 0],
-                   'filename': 'Controller/PANEL/ControllerSelector/ControllerSelectorBorder'},
-    }
-    source = source.replace(level_up, _insert(level_up, [indicator]), 1)
     children=[_text('TouchGG_PointsSummary',{'x':1400,'y':20,'width':1270,'height':145})]
     children.append(_text('TouchGG_StatBudget1',{'x':43,'y':505,'width':735,'height':46}))
     children.append(_text('TouchGG_StatBudget2',{'x':43,'y':553,'width':735,'height':46}))
@@ -100,6 +88,12 @@ def points(source, skills):
         reason=_text(f'TouchGG_Stat{i}Reason',{'x':1967,'y':y+72,'width':735,'height':36})
         reason['fields']['style/pointSize']=24
         children.append(reason)
+    # These draw last on the sheet. Their rectangles sit outside the plus's
+    # hit area; native hover and hold-to-spend remain independently visible.
+    for side in ('Top', 'Bottom', 'Left', 'Right'):
+        children.append({'type': 'RectangleWidget', 'name': 'TouchGG_StatFrame'+side,
+                         'fields': {'rect': {'x': 99999, 'y': 0, 'width': 1, 'height': 1},
+                                    'color': [1.0, 0.79, 0.28, 1.0]}})
     return _insert(source,children)
 
 def build_points(romfs, outdir, previous):

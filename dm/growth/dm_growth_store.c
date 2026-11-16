@@ -52,6 +52,11 @@ int gg_document_valid(const cJSON *d){
 static int revision(const cJSON *r,const char *profile){return cJSON_IsObject(r)&&hex(str(r,"id"),32)&&gg_document_valid(get(r,"document"))&&!strcmp(str(get(r,"document"),"profile"),profile);}
 static uint64_t generation(const cJSON *s){const cJSON *v=get(s,"generation");return cJSON_IsNumber(v)?(uint64_t)v->valuedouble:0;}
 static int save(gg_store *s,cJSON *next){
+ /* A poll carrying the same head and conflicts must leave open confirmations valid. */
+ if (s->state && cJSON_Compare(s->state, next, 1)) {
+     cJSON_Delete(next);
+     return 0;
+ }
  put(next,"generation",cJSON_CreateNumber((double)(generation(s->state)+1)));char *text=cJSON_PrintUnformatted(next);
  int rc=text?ds_write(s->file,text,strlen(text)):-1;free(text);if(rc){cJSON_Delete(next);return -1;}cJSON_Delete(s->state);s->state=next;return 0;
 }
@@ -60,6 +65,7 @@ static int clean_state(const cJSON *s,const char *profile){
  if(!cJSON_IsObject(s)||!integer(get(s,"schema"),1,1)||!gg_document_valid(get(s,"document"))||strcmp(str(get(s,"document"),"profile"),profile)||!cJSON_IsBool(get(s,"dirty"))||!cJSON_IsBool(get(s,"paused")))return 0;
  const cJSON *g=get(s,"generation");if(!cJSON_IsNumber(g)||!isfinite(g->valuedouble)||g->valuedouble<1||g->valuedouble>9007199254740000.0||floor(g->valuedouble)!=g->valuedouble)return 0;
  if(!cJSON_IsNull(get(s,"base"))&&!hex(str(s,"base"),32))return 0;
+ if(get(s,"localConflict")&&!hex(str(s,"localConflict"),32))return 0;
  for(int i=0;i<2;i++){const cJSON *p=get(s,i?"showAttributes":"showSkills");if(p&&!cJSON_IsBool(p))return 0;}
  const cJSON *p=get(s,"pending");if(!cJSON_IsNull(p)){
   const cJSON *b=get(p,"body");if(!cJSON_IsObject(p)||(!strcmp(str(p,"action"),"commit")?0:strcmp(str(p,"action"),"resolve"))||!hex(str(b,"operation"),32)||(!cJSON_IsNull(get(b,"base"))&&!hex(str(b,"base"),32))||!gg_document_valid(get(b,"document"))||strcmp(str(get(b,"document"),"profile"),profile))return 0;
@@ -68,6 +74,23 @@ static int clean_state(const cJSON *s,const char *profile){
  const cJSON *history=get(s,"history");if(!cJSON_IsArray(history)||cJSON_GetArraySize(history)>50)return 0;for(const cJSON *h=history->child;h;h=h->next)if(!gg_document_valid(h)||strcmp(str(h,"profile"),profile))return 0;
  const cJSON *r=get(s,"remote"),*cs=get(s,"conflicts");if(!cJSON_IsNull(r)&&!revision(r,profile))return 0;if(!cJSON_IsArray(cs)||cJSON_GetArraySize(cs)>100)return 0;for(const cJSON *c=cs->child;c;c=c->next)if(!revision(c,profile))return 0;return 1;
 }
+/* Older journals saved the conflicting revisions but not the submitting device's
+   operation ID. Recover it only if one revision matches this local plan. */
+static const char *local_conflict_id(const cJSON *state) {
+    const char *recorded = str(state, "localConflict");
+    const cJSON *conflicts = get(state, "conflicts");
+    const char *match = NULL;
+    for (const cJSON *r = conflicts ? conflicts->child : NULL; r; r = r->next) {
+        const char *id = str(r, "id");
+        if (*recorded) {
+            if (!strcmp(id, recorded)) return id;
+        } else if (cJSON_Compare(get(r, "document"), get(state, "document"), 1)) {
+            if (match) return NULL;
+            match = id;
+        }
+    }
+    return match;
+}
 gg_store *gg_store_open(const char *root,const cJSON *initial){
  if(!root||!gg_document_valid(initial)||ds_mkdirs(root))return NULL;gg_store *s=calloc(1,sizeof *s);if(!s)return NULL;
  snprintf(s->profile,sizeof s->profile,"%s",str(initial,"profile"));if(snprintf(s->file,sizeof s->file,"%s/%s.json",root,s->profile)>=(int)sizeof s->file){free(s);return NULL;}
@@ -75,6 +98,16 @@ gg_store *gg_store_open(const char *root,const cJSON *initial){
  else if(exists||errno!=ENOENT){free(s);return NULL;}
  pthread_mutex_init(&s->mu,NULL);pthread_mutex_init(&s->run,NULL);
  if(!s->state){s->state=cJSON_CreateObject();cJSON *s0=cJSON_CreateObject();cJSON_AddNumberToObject(s0,"schema",1);put(s0,"document",cJSON_Duplicate(initial,1));cJSON_AddNullToObject(s0,"base");cJSON_AddBoolToObject(s0,"dirty",0);cJSON_AddBoolToObject(s0,"paused",0);cJSON_AddNullToObject(s0,"pending");cJSON_AddNullToObject(s0,"remote");cJSON_AddArrayToObject(s0,"conflicts");cJSON_AddArrayToObject(s0,"history");status(s0,"local");if(save(s,s0)){gg_store_close(s);return NULL;}}
+ /* Recover legacy ownership while the originally submitted document is still
+    available, before the player can make another local edit. */
+ if (cJSON_IsTrue(get(s->state, "paused")) && !get(s->state, "localConflict")) {
+     const char *id = local_conflict_id(s->state);
+     if (id) {
+         cJSON *migrated = cJSON_Duplicate(s->state, 1);
+         put(migrated, "localConflict", cJSON_CreateString(id));
+         if (save(s, migrated)) { gg_store_close(s); return NULL; }
+     }
+ }
  return s;
 }
 void gg_store_close(gg_store *s){if(!s)return;pthread_mutex_lock(&s->run);pthread_mutex_lock(&s->mu);cJSON_Delete(s->state);pthread_mutex_unlock(&s->mu);pthread_mutex_unlock(&s->run);pthread_mutex_destroy(&s->mu);pthread_mutex_destroy(&s->run);free(s);}
@@ -97,7 +130,12 @@ int gg_store_edit(gg_store *s,const cJSON *d,uint64_t gen){
 }
 static cJSON *pending(const cJSON *state,const cJSON *d,const char *action,const char *base){
  cJSON *p=cJSON_CreateObject(),*b=cJSON_AddObjectToObject(p,"body");cJSON_AddStringToObject(p,"action",action);char id[33];ds_uuid(id);cJSON_AddStringToObject(b,"operation",id);put(b,"base",*base?cJSON_CreateString(base):cJSON_CreateNull());put(b,"document",cJSON_Duplicate(d,1));
- if(!strcmp(action,"resolve")){cJSON *ids=cJSON_AddArrayToObject(b,"resolves");for(const cJSON *c=get(state,"conflicts")->child;c;c=c->next)cJSON_AddItemToArray(ids,cJSON_CreateString(str(c,"id")));}return p;
+ if (!strcmp(action, "resolve")) {
+     cJSON *ids = cJSON_AddArrayToObject(b, "resolves");
+     const char *id = local_conflict_id(state);
+     if (id) cJSON_AddItemToArray(ids, cJSON_CreateString(id));
+ }
+ return p;
 }
 int gg_store_resolve(gg_store *s,const cJSON *d,uint64_t gen,const char *head){
  if(!s||!head||!gg_document_valid(d)||strcmp(str(d,"profile"),s->profile))return -1;pthread_mutex_lock(&s->mu);int rc=-2;
@@ -112,6 +150,9 @@ static int send_pending(gg_store *s,gg_request request,void *ctx){
  const cJSON *rev=get(reply,"revision"),*remote=get(reply,"head"),*conflict=get(reply,"conflict");
  if((code==200||code==201)&&(!revision(rev,s->profile)||strcmp(str(rev,"id"),str(get(p,"body"),"operation"))||!cJSON_Compare(get(rev,"document"),get(get(p,"body"),"document"),1)))code=422;
  if(code==409&&((!cJSON_IsNull(remote)&&!revision(remote,s->profile))||(!strcmp(str(reply,"error"),"conflict")&&!revision(conflict,s->profile))))code=422;
+ if (code == 409 && revision(conflict, s->profile) &&
+     (strcmp(str(conflict, "id"), str(get(p, "body"), "operation")) ||
+      !cJSON_Compare(get(conflict, "document"), get(get(p, "body"), "document"), 1))) code = 422;
  if(code==200||code==201||code==409){pthread_mutex_lock(&s->mu);v=cJSON_Duplicate(s->state,1);
   if(code==200||code==201){
    /* A newer edit survives an in-flight response. Choosing remote only replaces the confirmed document. */
@@ -120,10 +161,17 @@ static int send_pending(gg_store *s,gg_request request,void *ctx){
     put(v,"document",cJSON_Duplicate(get(rev,"document"),1));
    }
    put(v,"base",cJSON_CreateString(str(rev,"id")));put(v,"remote",cJSON_Duplicate(rev,1));put(v,"paused",cJSON_CreateFalse());put(v,"conflicts",cJSON_CreateArray());
+   cJSON_DeleteItemFromObjectCaseSensitive(v, "localConflict");
    int dirty=!cJSON_Compare(get(v,"document"),get(rev,"document"),1);put(v,"dirty",cJSON_CreateBool(dirty));status(v,dirty?"pending":"synced");
   }else{
    put(v,"paused",cJSON_CreateTrue());if(remote)put(v,"remote",cJSON_Duplicate(remote,1));
-   if(revision(conflict,s->profile)){cJSON *cs=cJSON_CreateArray();cJSON_AddItemToArray(cs,cJSON_Duplicate(conflict,1));put(v,"conflicts",cs);}status(v,"conflict");
+   if (revision(conflict, s->profile)) {
+       put(v, "localConflict", cJSON_CreateString(str(conflict, "id")));
+       cJSON *cs = cJSON_CreateArray();
+       cJSON_AddItemToArray(cs, cJSON_Duplicate(conflict, 1));
+       put(v, "conflicts", cs);
+   }
+   status(v,"conflict");
   }
   put(v,"pending",cJSON_CreateNull());rc=save(s,v);pthread_mutex_unlock(&s->mu);
  }else rc=error(s,code);

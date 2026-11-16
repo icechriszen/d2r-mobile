@@ -172,6 +172,22 @@ static void fit_image(uint64_t w,int slot,int item,int x,int y,int width,int hei
         rect(w,x+(int)((width-iw*scale)/2),y+(int)((height-ih*scale)/2),iw,ih);}
 }
 static void points_pump(uint64_t root);
+/* A different item can reuse the same detail widgets. Only a return to the
+   actual parent in the navigation stack should restore its scroll position. */
+static int guide_scroll_bookmark(int bookmarks[],int old_depth,int depth,int offset){
+    if(old_depth>=0&&depth>old_depth)bookmarks[old_depth]=offset;
+    return depth<old_depth?bookmarks[depth]:0;
+}
+typedef struct {int direction,offset;} guide_scroll_motion;
+static int guide_scroll_step(guide_scroll_motion *motion,int offset,int low,int high){
+    int direction=offset<low?-1:offset>high?1:0;
+    /* A native wheel moves in whole notches. End the adjustment when it
+       reaches or crosses the target, or the viewport hits its scroll limit. */
+    if(motion->direction&&(direction!=motion->direction||offset==motion->offset))return 0;
+    motion->offset=offset;
+    motion->direction=direction;
+    return direction;
+}
 void dm_growth_ui_pump(uint64_t root){
     if(!root||!base()||dm_ui_unstable()){atomic_store(&points_scope,0);atomic_store(&points_event,0);return;}atomic_store(&ready,1);void dm_growth_update(uint64_t);dm_growth_update(root);dm_growth_ui_tick();points_pump(root);
     uint64_t p=dm_ui_top(root,"VideoOptionsPanel"),w=p?find(p,"TouchGG_Modal",0):0;
@@ -184,7 +200,8 @@ void dm_growth_ui_pump(uint64_t root){
         int show=!placed&&*notice&&parent&&*(uint8_t*)(parent+0x50)&&!dm_growth_ui_active();ui_show_ours(box,show);
         if(show){rect(box,-750,200,1500,180);text(find(box,"TouchGG_NoticeText",0),notice);placed=1;}
     }
-    int active=dm_growth_ui_active();static int missing_frames;
+    int active=dm_growth_ui_active();static int missing_frames,previous_depth=-1;
+    if(!active)previous_depth=-1;
     if(!p||!*(uint8_t*)(p+0x50)||!w){
         if(active&&++missing_frames>30)dm_growth_ui_close();return;
     }
@@ -199,19 +216,19 @@ void dm_growth_ui_pump(uint64_t root){
     else if((ev&DM_BTN_RIGHT)||k==6||k==7)dm_growth_ui_select(1);
     const gg_ui_view *v=dm_growth_ui_view();if(!v->page){ui_show_ours(w,0);return;}
     uint64_t scroll=find(w,"TouchGG_Scroll",0),rows=find(w,"TouchGG_Rows",0),view=rows?*(uint64_t*)(rows+0x30):0;
-    static int previous_selection=-1,previous_page,page_scroll[17],target_offset,last_offset;static unsigned generation;static int adjusting;
+    static int previous_selection=-1,bookmarks[GG_UI_MAX_DEPTH+1],target_offset,last_offset;
+    static unsigned generation;static int adjusting;
+    static guide_scroll_motion motion;
     static int previous_mobile=-1;int display_changed=previous_mobile!=mobile;previous_mobile=mobile;
     int rebuilt=scroll&&view?atomic_exchange(&layout_rebuilt,0):0;rebuilt|=display_changed;
-    if(generation!=v->generation){
+    int transition=generation!=v->generation;
+    if(transition){
         int old_offset=view?-*(int32_t*)(view+0x74):last_offset;
-        if(previous_page>0&&previous_page<17&&previous_page!=v->page)page_scroll[previous_page]=old_offset;
-        target_offset=previous_page!=v->page&&v->page>0&&v->page<17?page_scroll[v->page]:0;adjusting=1;
-        // 先在旧的长列表仍可滚动时复位，再缩短内容；原版在短页会忽略滚轮，留下旧偏移并裁掉文字。
-        // Reset while the old long content is still scrollable. Native scrolling ignores short pages and otherwise retains a clipped offset.
-        if(scroll&&old_offset>0){void dm_ui_wheel_on(uint64_t,int);dm_ui_wheel_on(scroll,100);}
-        generation=v->generation;previous_page=v->page;previous_selection=v->selection;
-    }else if(rebuilt){target_offset=last_offset;adjusting=1;}
-    else if(previous_selection!=v->selection){previous_selection=v->selection;adjusting=2;}
+        target_offset=guide_scroll_bookmark(bookmarks,previous_depth,v->depth,old_offset);
+        previous_depth=v->depth;generation=v->generation;previous_selection=v->selection;
+        adjusting=1;motion=(guide_scroll_motion){0};
+    }else if(rebuilt){target_offset=last_offset;adjusting=1;motion=(guide_scroll_motion){0};}
+    else if(previous_selection!=v->selection){previous_selection=v->selection;adjusting=2;motion=(guide_scroll_motion){0};}
     rect(w,-50,-270,1850,1460);text(find(w,"TouchGG_Title",0),v->title);text(find(w,"TouchGG_Status",0),v->status);
     uint64_t preview=find(rows,"TouchGG_Preview",0);int has_image=v->image>=0&&v->image<(int)GG_ITEM_COUNT;ui_show_ours(preview,has_image);
     int body_y=0;if(preview&&has_image){
@@ -246,7 +263,16 @@ void dm_growth_ui_pump(uint64_t root){
     }
     rendered_generation=v->generation;rendered_page=v->page;
     for(int i=0;i<v->count;i++)snprintf(rendered_actions[i],sizeof rendered_actions[i],"%s",v->buttons[i].action);
-    rect(find(w,"TouchGG_Rows",0),0,0,1640,start+((v->count+columns-1)/columns)*row_height);
+    int viewport=scroll?*(int32_t*)(scroll+0x7c):0;
+    if(viewport<=0)viewport=1000;
+    int content_height=start+((v->count+columns-1)/columns)*row_height;
+    int max_offset=content_height>viewport?content_height-viewport:0;
+    if(transition&&view&&scroll&&(!target_offset||!max_offset)&&*(int32_t*)(view+0x74)<0){
+        /* A short page ignores wheel input after resizing. Reset before the
+           resize only when the destination needs the top. */
+        void dm_ui_wheel_on(uint64_t,int);dm_ui_wheel_on(scroll,100);
+    }
+    rect(rows,0,0,1640,content_height);
     int dm_padmode_current(void);int controller_mode=dm_padmode_current(),pad=controller_mode||atomic_load(&keyboard_focus);uint64_t selector=find(w,"TouchGG_Selection",0);
     rect(selector,pad?row_x+(v->selection%columns)*850:99999,start+(v->selection/columns)*row_height-12,mobile?1010:754,mobile?260:197);
     uint64_t legend=find(w,"TouchGG_Legend",0),hint=find(w,"TouchGG_KeyboardHint",0);int dm_padmode_kbd(void);int kind=atomic_load(&last_input),controller=controller_mode&&(kind==2||(!kind&&!dm_padmode_kbd()));
@@ -257,10 +283,13 @@ void dm_growth_ui_pump(uint64_t root){
     if(scroll&&view){int off=-*(int32_t*)(view+0x74),top=start+(v->selection/columns)*row_height-12,bottom=top+(mobile?260:197);last_offset=off;uint64_t dm_guest_frame(void);
         // 原版九宫格选中框不遵守滚动区的文字/按钮裁剪，离开可视区域时必须主动隐藏。
         // The native nine-tile selector ignores the scroll scissor used by text/buttons; explicitly hide it outside the viewport.
-        ui_show_ours(selector,pad&&top>=off&&bottom<=off+1000);
+        ui_show_ours(selector,pad&&top>=off&&bottom<=off+viewport);
         if(adjusting&&dm_guest_frame()%4==0){void dm_ui_wheel_on(uint64_t,int);
-            if(adjusting==1){if(off>target_offset+20)dm_ui_wheel_on(scroll,1);else if(off<target_offset-20)dm_ui_wheel_on(scroll,-1);else adjusting=0;}
-            else if(top<off&&off>0)dm_ui_wheel_on(scroll,1);else if(bottom>off+1000)dm_ui_wheel_on(scroll,-1);else adjusting=0;}}
+            int target=target_offset>max_offset?max_offset:target_offset;
+            int low=adjusting==1?target-20:bottom-viewport;
+            int high=adjusting==1?target+20:top;
+            int step=guide_scroll_step(&motion,off,low,high);
+            if(step)dm_ui_wheel_on(scroll,step);else adjusting=0;}}
 }
 
 // Class skill buttons clone the native CounterTemplate, not the general

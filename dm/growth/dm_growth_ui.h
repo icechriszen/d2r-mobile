@@ -3,9 +3,10 @@
 #include "dm_growth_store.h"
 #define GG_UI_ACTIONS 14
 #define GG_UI_TEXT 12288
+#define GG_UI_MAX_DEPTH 16
 enum { GG_UI_CLOSED,GG_UI_HOME,GG_UI_GOALS,GG_UI_CATALOG,GG_UI_DETAIL,GG_UI_MATERIALS,GG_UI_RECIPE,GG_UI_OBTAIN,GG_UI_ROUTES,GG_UI_ROUTE,GG_UI_REMINDERS,GG_UI_SYNC,GG_UI_CONFIRM,GG_UI_ORDER,GG_UI_RECIPE_DETAIL,GG_UI_STAGE,GG_UI_MATERIAL_ITEM };
 typedef struct {char action[64],label[512];int enabled,image;} gg_ui_button;
-typedef struct {int page,count,selection,columns,image;unsigned generation;char title[160],status[1024],left[GG_UI_TEXT],right[GG_UI_TEXT];gg_ui_button buttons[GG_UI_ACTIONS];} gg_ui_view;
+typedef struct {int page,depth,count,selection,columns,image;unsigned generation;char title[160],status[1024],left[GG_UI_TEXT],right[GG_UI_TEXT];gg_ui_button buttons[GG_UI_ACTIONS];} gg_ui_view;
 void dm_growth_ui_open(void);
 void dm_growth_ui_close(void);
 int dm_growth_ui_active(void);

@@ -27,8 +27,27 @@ static void image_art_test(void){
  *(const char**)(widget+8)="InventoryItem";memcpy(original,widget,sizeof widget);image_art_apply(w,&style);assert(!memcmp(original,widget,sizeof widget));
  *(const char**)(widget+8)="TouchGG_Label0";*(uint64_t*)widget=0x10000000+DM_VT_TEXT;memcpy(original,widget,sizeof widget);image_art_apply(w,&style);assert(!memcmp(original,widget,sizeof widget));
 }
+static void scroll_test(void){
+ int bookmarks[GG_UI_MAX_DEPTH+1]={0};
+ assert(guide_scroll_bookmark(bookmarks,1,2,87)==0);     /* goals -> Lore */
+ assert(guide_scroll_bookmark(bookmarks,2,3,590)==0);    /* confirm starts at top */
+ assert(guide_scroll_bookmark(bookmarks,3,2,140)==590);  /* back to Lore */
+ assert(guide_scroll_bookmark(bookmarks,2,1,590)==87);   /* back to the list */
+ assert(guide_scroll_bookmark(bookmarks,1,2,93)==0);     /* Smoke is a new entry */
+ guide_scroll_motion m={0};
+ assert(guide_scroll_step(&m,0,145,185)==-1);
+ assert(guide_scroll_step(&m,120,145,185)==-1);
+ assert(guide_scroll_step(&m,240,145,185)==0);           /* no reverse notch */
+ m=(guide_scroll_motion){0};
+ assert(guide_scroll_step(&m,240,0,20)==1);
+ assert(guide_scroll_step(&m,240,0,20)==0);              /* native edge */
+ m=(guide_scroll_motion){0};
+ assert(guide_scroll_step(&m,380,100,350)==1);
+ assert(guide_scroll_step(&m,260,100,350)==0);           /* selected row visible */
+ puts("PASS: independent item scroll, nested return, discrete wheel overshoot and boundary stop");
+}
 int main(void){
- tabs_test();image_art_test();
+ tabs_test();image_art_test();scroll_test();
  atomic_store(&points_scope,1);atomic_store(&points_generation,7);
  assert(dm_growth_points_pointer(1,1));assert(dm_growth_points_pointer(2,1));assert(atomic_exchange(&points_event,0)==((7ull<<32)|0x101));
  assert(!dm_growth_points_pointer(2,1));assert(!atomic_load(&points_event));

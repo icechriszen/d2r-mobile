@@ -25,7 +25,7 @@ void dm_growth_set_display(int platform,int external,int width,int height){
 int dm_growth_mobile_layout(void){return atomic_load(&display_platform)!=GG_PLATFORM_MAC&&!atomic_load(&display_external);}
 
 static int page,selected_item=-1,selected_route=-1,selected_recipe=-1,offset,depth;
-static struct {int page,selection,offset,item,route;} stack[16];
+static struct {int page,selection,offset,item,route;} stack[GG_UI_MAX_DEPTH];
 static char confirm_action[64],confirm_head[33];static uint64_t confirm_generation;static cJSON *confirm_document;
 static cJSON *state;static unsigned version=1;
 static int plan_changed;
@@ -85,7 +85,7 @@ static void read_state(void){
  }
  cJSON_Delete(state);state=next;state_generation=next?(uint64_t)get(next,"generation")->valuedouble:0;
 }
-static void go(int next){if(depth<16){stack[depth].page=page;stack[depth].selection=view.selection;stack[depth].offset=offset;stack[depth].item=selected_item;stack[depth].route=selected_route;depth++;}page=next;offset=0;view.selection=0;version++;plan_changed=0;}
+static void go(int next){if(depth<GG_UI_MAX_DEPTH){stack[depth].page=page;stack[depth].selection=view.selection;stack[depth].offset=offset;stack[depth].item=selected_item;stack[depth].route=selected_route;depth++;}page=next;offset=0;view.selection=0;version++;plan_changed=0;}
 static void back(void){cJSON_Delete(confirm_document);confirm_document=NULL;confirm_action[0]=0;if(depth){depth--;page=stack[depth].page;view.selection=stack[depth].selection;offset=stack[depth].offset;selected_item=stack[depth].item;selected_route=stack[depth].route;version++;}else dm_growth_ui_close();}
 void dm_growth_ui_close(void){page=GG_UI_CLOSED;depth=0;atomic_store(&active,0);cJSON_Delete(confirm_document);confirm_document=NULL;version++;}
 void dm_growth_ui_open(void){page=GG_UI_HOME;depth=offset=0;view.selection=0;atomic_store(&active,1);version++;plan_changed=0;read_state();dm_growth_ui_tick();}
@@ -104,7 +104,7 @@ static void item_details(void){const gg_item_data *it=&gg_items[selected_item];v
  const cJSON *g=goal(selected_item);if(g){named("complete",cJSON_IsTrue(get(g,"done"))?"dmGrowthReopen":"dmGrowthComplete",1);named("up","dmGrowthPriorityUp",1);named("down","dmGrowthPriorityDown",1);named("remove","dmGrowthRemove",1);}else named("add","dmGrowthAdd",store&&cJSON_GetArraySize(get(document(),"goals"))<GG_MAX_GOALS);
 }
 void dm_growth_ui_tick(void){
- read_state();int selection=view.selection;memset(&view,0,sizeof view);view.selection=selection;view.page=page;view.generation=version;view.image=-1;if(!page)return;
+ read_state();int selection=view.selection;memset(&view,0,sizeof view);view.selection=selection;view.page=page;view.depth=depth;view.generation=version;view.image=-1;if(!page)return;
  title("dmGrowthTitle");if(!gg_catalog_ready()){LINE("%s\n",tr("dmGrowthIncompatible"));return;}snprintf(view.status,sizeof view.status,"%s",plan_changed ? tr("dmGrowthChanged") : dm_growth_ui_status_text());
  const cJSON *d=document();int route=route_id(str(d,"route"));const cJSON *goals=get(d,"goals");int count=cJSON_GetArraySize(goals);
  switch(page){

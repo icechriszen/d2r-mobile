@@ -121,6 +121,8 @@ static void exercise(const char *choice, int legacy) {
     assert(gg_store_generation(store) == generation);
     dm_growth_ui_action("confirm");
     assert(!gg_store_sync(store, request, &f) && f.resolutions == 1);
+    dm_growth_ui_tick();
+    assert(!strcmp(dm_growth_ui_view()->status, "dmGrowthSynced"));
     state = gg_store_view(store);
     assert(!strcmp(field(state, "status")->valuestring, "synced"));
     assert(field(field(state, "document"), "stage")->valueint == (!strcmp(choice, "use-local") ? 2 : 1));

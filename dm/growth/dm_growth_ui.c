@@ -27,7 +27,8 @@ int dm_growth_mobile_layout(void){return atomic_load(&display_platform)!=GG_PLAT
 static int page,selected_item=-1,selected_route=-1,selected_recipe=-1,offset,depth;
 static struct {int page,selection,offset,item,route;} stack[16];
 static char confirm_action[64],confirm_head[33];static uint64_t confirm_generation;static cJSON *confirm_document;
-static cJSON *state;static unsigned version=1;static char feedback[160];
+static cJSON *state;static unsigned version=1;
+static int plan_changed;
 static uint64_t state_generation;static char notice_event[192],notice_key[64];static double notice_until;
 __attribute__((weak)) double dm_growth_ui_now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec/1e9;}
 
@@ -78,13 +79,13 @@ static void read_state(void){
  }
  cJSON_Delete(state);state=next;state_generation=next?(uint64_t)get(next,"generation")->valuedouble:0;
 }
-static void go(int next){if(depth<16){stack[depth].page=page;stack[depth].selection=view.selection;stack[depth].offset=offset;stack[depth].item=selected_item;stack[depth].route=selected_route;depth++;}page=next;offset=0;view.selection=0;version++;feedback[0]=0;}
+static void go(int next){if(depth<16){stack[depth].page=page;stack[depth].selection=view.selection;stack[depth].offset=offset;stack[depth].item=selected_item;stack[depth].route=selected_route;depth++;}page=next;offset=0;view.selection=0;version++;plan_changed=0;}
 static void back(void){cJSON_Delete(confirm_document);confirm_document=NULL;confirm_action[0]=0;if(depth){depth--;page=stack[depth].page;view.selection=stack[depth].selection;offset=stack[depth].offset;selected_item=stack[depth].item;selected_route=stack[depth].route;version++;}else dm_growth_ui_close();}
 void dm_growth_ui_close(void){page=GG_UI_CLOSED;depth=0;atomic_store(&active,0);cJSON_Delete(confirm_document);confirm_document=NULL;version++;}
-void dm_growth_ui_open(void){page=GG_UI_HOME;depth=offset=0;view.selection=0;atomic_store(&active,1);version++;feedback[0]=0;read_state();dm_growth_ui_tick();}
+void dm_growth_ui_open(void){page=GG_UI_HOME;depth=offset=0;view.selection=0;atomic_store(&active,1);version++;plan_changed=0;read_state();dm_growth_ui_tick();}
 int dm_growth_ui_active(void){return atomic_load(&active);}
 void dm_growth_ui_attach(gg_store *s,const gg_live *current){if(s!=store){store=s;cJSON_Delete(state);state=NULL;state_generation=0;notice_until=0;cJSON_Delete(confirm_document);confirm_document=NULL;confirm_action[0]=0;if(active){page=GG_UI_HOME;depth=0;view.selection=0;version++;}}if(current)live=*current;else memset(&live,0,sizeof live);}
-static void edit(cJSON *d){int rc=store?gg_store_edit(store,d,(uint64_t)get(state,"generation")->valuedouble):-1;cJSON_Delete(d);snprintf(feedback,sizeof feedback,"%s",tr(rc?"dmGrowthChanged":"dmGrowthLocal"));if(!rc)dm_growth_ui_sync();read_state();version++;}
+static void edit(cJSON *d){int rc=store?gg_store_edit(store,d,(uint64_t)get(state,"generation")->valuedouble):-1;cJSON_Delete(d);plan_changed = rc != 0;if(!rc)dm_growth_ui_sync();read_state();version++;}
 static void ask(const char *action,cJSON *d){snprintf(confirm_action,sizeof confirm_action,"%s",action);confirm_generation=state?(uint64_t)get(state,"generation")->valuedouble:0;snprintf(confirm_head,sizeof confirm_head,"%s",str(get(state,"remote"),"id"));cJSON_Delete(confirm_document);confirm_document=d;go(GG_UI_CONFIRM);}
 static int allocation(gg_allocation *a){gg_goal goals[GG_MAX_GOALS]={0};size_t n=0;const cJSON *list=get(document(),"goals");for(const cJSON *g=list?list->child:NULL;g&&n<GG_MAX_GOALS;g=g->next){int idx=item_id(str(g,"id"));if(idx<0)return 0;const gg_item_data *item=&gg_items[idx];goals[n]=(gg_goal){.key=idx,.done=cJSON_IsTrue(get(g,"done")),.rune_count=item->nr};memcpy(goals[n++].rune,item->runes,sizeof item->runes);}return gg_allocate_runes(goals,n,&live.inventory,a)==GG_OK;}
 static void item_button(int idx,const char *prefix){char action[64];snprintf(action,sizeof action,"%s:%s",prefix,gg_items[idx].id);button(action,tr(gg_items[idx].name),1);}
@@ -98,7 +99,7 @@ static void item_details(void){const gg_item_data *it=&gg_items[selected_item];v
 }
 void dm_growth_ui_tick(void){
  read_state();int selection=view.selection;memset(&view,0,sizeof view);view.selection=selection;view.page=page;view.generation=version;view.image=-1;if(!page)return;
- title("dmGrowthTitle");if(!gg_catalog_ready()){LINE("%s\n",tr("dmGrowthIncompatible"));return;}snprintf(view.status,sizeof view.status,"%s",*feedback?feedback:dm_growth_ui_status_text());
+ title("dmGrowthTitle");if(!gg_catalog_ready()){LINE("%s\n",tr("dmGrowthIncompatible"));return;}snprintf(view.status,sizeof view.status,"%s",plan_changed ? tr("dmGrowthChanged") : dm_growth_ui_status_text());
  const cJSON *d=document();int route=route_id(str(d,"route"));const cJSON *goals=get(d,"goals");int count=cJSON_GetArraySize(goals);
  switch(page){
  case GG_UI_HOME:{
@@ -163,12 +164,12 @@ void dm_growth_ui_action(const char *a){
  else if(!strncmp(a,"route:",6)){int idx=route_id(a+6);if(idx>=0){go(GG_UI_ROUTE);selected_route=idx;}}
  else if(!strncmp(a,"recipe:",7)){int rune=atoi(a+7);for(size_t i=0;i<GG_RECIPE_COUNT;i++)if(gg_recipes[i].output==rune){go(GG_UI_RECIPE_DETAIL);selected_recipe=(int)i;break;}}
  else if(eq(a,"next")||eq(a,"prev")){int step=page==GG_UI_RECIPE?12:10;offset+=eq(a,"next")?step:-step;if(offset<0)offset=0;view.selection=0;version++;}
- else if(eq(a,"sync-now"))dm_growth_ui_sync();
+ else if(eq(a,"sync-now")){plan_changed=0;dm_growth_ui_sync();}
  else if(eq(a,"skills")||eq(a,"attributes")){int attr=eq(a,"attributes");dm_growth_ui_close();dm_growth_open_points(attr);}
  else if(eq(a,"native-runes")||eq(a,"native-cube")){int cube=eq(a,"native-cube");dm_growth_ui_close();dm_growth_open_inventory(cube);}
  else if(eq(a,"confirm")){
-  if(!state||confirm_generation!=(uint64_t)get(state,"generation")->valuedouble||!eq(confirm_head,str(get(state,"remote"),"id"))){back();snprintf(feedback,sizeof feedback,"%s",tr("dmGrowthChanged"));}
-  else if(confirm_document){cJSON *chosen=cJSON_Duplicate(confirm_document,1);int resolving=eq(confirm_action,"resolve");back();if(resolving){int rc=gg_store_resolve(store,chosen,confirm_generation,confirm_head);cJSON_Delete(chosen);snprintf(feedback,sizeof feedback,"%s",tr(rc?"dmGrowthChanged":"dmGrowthLocal"));if(!rc)dm_growth_ui_sync();}else edit(chosen);}
+  if(!state||confirm_generation!=(uint64_t)get(state,"generation")->valuedouble||!eq(confirm_head,str(get(state,"remote"),"id"))){back();plan_changed = 1;}
+  else if(confirm_document){cJSON *chosen=cJSON_Duplicate(confirm_document,1);int resolving=eq(confirm_action,"resolve");back();if(resolving){int rc=gg_store_resolve(store,chosen,confirm_generation,confirm_head);cJSON_Delete(chosen);plan_changed = rc != 0;if(!rc)dm_growth_ui_sync();}else edit(chosen);}
  }
  else if(d){cJSON *next=cJSON_Duplicate(d,1),*list=cJSON_GetObjectItemCaseSensitive(next,"goals");int pos=-1;for(int i=0;i<cJSON_GetArraySize(list);i++)if(selected_item>=0&&eq(str(cJSON_GetArrayItem(list,i),"id"),gg_items[selected_item].id))pos=i;
   if(eq(a,"toggle-reminders")){put(next,"reminders",cJSON_CreateBool(!cJSON_IsTrue(get(d,"reminders"))));edit(next);}

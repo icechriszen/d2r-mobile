@@ -34,6 +34,7 @@ __attribute__((weak)) double dm_growth_ui_now(void){struct timespec t;clock_gett
 
 __attribute__((weak)) const char *dm_growth_text(const char *key){return key;}
 __attribute__((weak)) void dm_growth_ui_sync(void){}
+__attribute__((weak)) enum gg_sync_availability dm_growth_sync_availability(void){return GG_SYNC_READY;}
 __attribute__((weak)) const char *dm_growth_item_description(int item){(void)item;return "";}
 __attribute__((weak)) void dm_growth_open_points(int attributes){(void)attributes;}
 __attribute__((weak)) void dm_growth_open_inventory(int cube){(void)cube;}
@@ -71,6 +72,11 @@ const char *dm_growth_ui_notice(void){return dm_growth_ui_now()<notice_until?tr(
 static void read_state(void){
  uint64_t generation=gg_store_generation(store);if(generation==state_generation)return;
  cJSON *next=store?gg_store_view(store):NULL;
+ if(page==GG_UI_SYNC&&state&&cJSON_IsTrue(get(state,"paused"))!=cJSON_IsTrue(get(next,"paused"))){
+  /* The conflict comparison and the short status page share a panel but have
+     different rows and scroll bounds. Reset its viewport and focus together. */
+  version++;view.selection=0;
+ }
  const char *status=str(next,"status"),*key=NULL;
  if(eq(status,"conflict"))key="dmGrowthConflict";
  else if(eq(status,"synced")&&state&&!cJSON_Compare(get(state,"document"),get(next,"document"),1))key="dmGrowthCloudUpdated";
@@ -136,7 +142,35 @@ void dm_growth_ui_tick(void){
  case GG_UI_ROUTES:title("dmGrowthRoutes");for(size_t i=0;i<GG_ROUTE_COUNT;i++){char a[64];snprintf(a,sizeof a,"route:%s",gg_routes[i].id);char label[512];snprintf(label,sizeof label,"%s",tr(gg_routes[i].name));char *sep=strstr(label,": ");if(sep){*sep='\n';memmove(sep+1,sep+2,strlen(sep+2)+1);}else if((sep=strstr(label,"："))){*sep='\n';memmove(sep+1,sep+3,strlen(sep+3)+1);}button(a,label,1);}break;
  case GG_UI_ROUTE:{if(selected_route<0)break;const gg_route_data *r=&gg_routes[selected_route];snprintf(view.title,sizeof view.title,"%s",tr(r->name));LINE("%s\n",tr("dmGrowthManual"));if(route==selected_route)LINE("%s\n",tr(stage_key(get(d,"stage")->valueint)));for(int k=0;k<r->goal_count;k++)LINE("• %s\n",tr(gg_items[r->goals[k]].name));named("adopt","dmGrowthAdopt",store&&get(get(d,"character"),"classId")->valueint==r->rule.class_id&&get(get(d,"character"),"mode")->valueint>=r->rule.required_mode);named("order","dmGrowthSkillOrder",1);named("skills","dmGrowthSkills",live.character.valid&&route==selected_route);named("attributes","dmGrowthAttributes",live.character.valid&&route==selected_route);named("stage","dmGrowthStage",store&&route==selected_route);break;}
  case GG_UI_REMINDERS:title("dmGrowthReminders");LINE("%s\n",tr("dmGrowthReminderHelp"));named("toggle-reminders",cJSON_IsTrue(get(d,"reminders"))?"dmGrowthDisableReminders":"dmGrowthEnableReminders",!!store);break;
- case GG_UI_SYNC:title("dmGrowthGoalSync");LINE("%s\n",tr("dmGrowthSyncSeparate"));named("sync-now","dmSyncSyncNow",!!store);if(cJSON_IsTrue(get(state,"paused"))){view.columns=1;LINE("%s\n%s\n",tr("dmGrowthLocalPlan"),tr("dmGrowthThisDevice"));time_summary(view.left,sizeof view.left,get(state,"editedAt"));plan_summary(view.left,sizeof view.left,d);snprintf(view.right,sizeof view.right,"%s\n",tr("dmGrowthCloudPlan"));revision_summary(view.right,sizeof view.right,get(state,"remote"));plan_summary(view.right,sizeof view.right,get(get(state,"remote"),"document"));named("use-local","dmSyncUseLocal",cJSON_IsNull(get(state,"pending")));named("use-cloud","dmSyncUseCloud",cJSON_IsNull(get(state,"pending"))&&gg_document_valid(get(get(state,"remote"),"document")));named("back","dmSyncLater",1);}break;
+ case GG_UI_SYNC:{
+  title("dmGrowthGoalSync");
+  enum gg_sync_availability network=dm_growth_sync_availability();
+  const cJSON *remote=get(state,"remote");
+  int paused=cJSON_IsTrue(get(state,"paused"));
+  int awaiting_choice=paused&&cJSON_IsNull(get(state,"pending"));
+  if(paused){
+   view.columns=1;
+   LINE("%s\n%s\n",tr("dmGrowthLocalPlan"),tr("dmGrowthThisDevice"));
+   time_summary(view.left,sizeof view.left,get(state,"editedAt"));
+   plan_summary(view.left,sizeof view.left,d);
+   line(view.right,sizeof view.right,"%s\n",tr("dmGrowthCloudPlan"));
+   revision_summary(view.right,sizeof view.right,remote);
+   plan_summary(view.right,sizeof view.right,get(remote,"document"));
+   named("use-local","dmSyncUseLocal",awaiting_choice);
+   named("use-cloud","dmSyncUseCloud",awaiting_choice&&gg_document_valid(get(remote,"document")));
+   named("back","dmSyncLater",1);
+  }else{
+   if(eq(str(state,"status"),"synced"))revision_summary(view.left,sizeof view.left,remote);
+   LINE("%s\n",tr("dmGrowthSyncSeparate"));
+  }
+  if(network==GG_SYNC_DISCONNECTED)
+   snprintf(view.status,sizeof view.status,"%s",tr("dmSyncDisconnected"));
+  else if(network==GG_SYNC_BUSY&&!awaiting_choice&&!plan_changed)
+   snprintf(view.status,sizeof view.status,"%s",tr("dmSyncChecking"));
+  if(!awaiting_choice)
+   named("sync-now",network==GG_SYNC_BUSY?"dmSyncChecking":"dmSyncSyncNow",store&&network==GG_SYNC_READY);
+  break;
+ }
  case GG_UI_STAGE:title("dmGrowthStage");for(int i=0;i<4;i++){char a[32];snprintf(a,sizeof a,"stage:%d",i);named(a,stage_key(i),!!store);}break;
  case GG_UI_CONFIRM:title("dmGrowthConfirm");LINE("%s\n",tr(eq(confirm_action,"adopt")?"dmGrowthConfirmAdopt":eq(confirm_action,"remove")?"dmGrowthConfirmRemove":"dmGrowthConfirmResolve"));plan_summary(view.left,sizeof view.left,confirm_document);named("back","dmSyncCancel",1);named("confirm","dmSyncConfirm",confirm_document!=NULL);break;
  case GG_UI_ORDER:{title("dmGrowthSkillOrder");int rr=selected_route>=0?selected_route:route;if(rr<0)break;const gg_route *r=&gg_routes[rr].rule;gg_skill_plan_entry entries[200];size_t n=0;

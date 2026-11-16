@@ -38,6 +38,10 @@ static int growth_request(void *context,const char *method,const char *route,con
 static void sync_job(dm_r2_aux_request request,void *context,const char *account){
     (void)account;gg_store_sync(context,growth_request,&request);atomic_store(&network_busy,0);
 }
+enum gg_sync_availability dm_growth_sync_availability(void){
+    if(!dm_r2_enabled())return GG_SYNC_DISCONNECTED;
+    return atomic_load(&network_busy)?GG_SYNC_BUSY:GG_SYNC_READY;
+}
 void dm_growth_ui_sync(void){
     if(!current_store||!dm_r2_enabled()||atomic_exchange(&network_busy,1))return;
     if(!dm_r2_aux_submit(sync_job,current_store))atomic_store(&network_busy,0);next_sync=time(NULL)+30;

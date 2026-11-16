@@ -21,6 +21,8 @@ void dm_growth_ui_attach(gg_store *store,const gg_live *live);
 /* Platform integration: main-thread translation / original-panel navigation. */
 const char *dm_growth_text(const char *key);
 void dm_growth_ui_sync(void);
+enum gg_sync_availability { GG_SYNC_DISCONNECTED, GG_SYNC_READY, GG_SYNC_BUSY };
+enum gg_sync_availability dm_growth_sync_availability(void);
 void dm_growth_open_points(int attributes);
 void dm_growth_open_inventory(int cube);
 /* Platform identity is independent of input mode and external-display layout. */

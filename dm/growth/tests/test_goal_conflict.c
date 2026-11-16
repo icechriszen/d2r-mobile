@@ -9,6 +9,10 @@
 static const char other_device_id[] = "33333333333333333333333333333333";
 static const char first_head[] = "11111111111111111111111111111111";
 static const char changed_head[] = "22222222222222222222222222222222";
+static enum gg_sync_availability network;
+static int sync_clicks;
+enum gg_sync_availability dm_growth_sync_availability(void){return network;}
+void dm_growth_ui_sync(void){sync_clicks++;network=GG_SYNC_BUSY;}
 
 typedef struct {
     cJSON *head, *ours, *other;
@@ -102,6 +106,14 @@ static void exercise(const char *choice, int legacy) {
     dm_growth_ui_attach(store, &live);
     dm_growth_ui_open();
     dm_growth_ui_action("sync");
+    network=GG_SYNC_READY;
+    dm_growth_ui_tick();
+    assert(dm_growth_ui_view()->count == 3);
+    dm_growth_ui_action("sync-now");
+    assert(!sync_clicks);
+    dm_growth_ui_action("back");
+    dm_growth_ui_action("sync");
+    assert(!strcmp(dm_growth_ui_view()->buttons[0].action,"use-local"));
     dm_growth_ui_action(choice);
     const gg_ui_view *view = dm_growth_ui_view();
     assert(view->page == GG_UI_CONFIRM && !strcmp(view->buttons[view->selection].action, "back"));
@@ -120,9 +132,25 @@ static void exercise(const char *choice, int legacy) {
     assert(!gg_store_sync(store, request, &f));
     assert(gg_store_generation(store) == generation);
     dm_growth_ui_action("confirm");
+    unsigned before_sync=dm_growth_ui_view()->generation;
     assert(!gg_store_sync(store, request, &f) && f.resolutions == 1);
+    network=GG_SYNC_READY;
     dm_growth_ui_tick();
     assert(!strcmp(dm_growth_ui_view()->status, "dmGrowthSynced"));
+    assert(dm_growth_ui_view()->generation!=before_sync&&dm_growth_ui_view()->selection==0);
+    sync_clicks=0;
+    dm_growth_ui_action("sync-now");
+    assert(sync_clicks==1&&!dm_growth_ui_view()->buttons[0].enabled);
+    assert(!strcmp(dm_growth_ui_view()->status,"dmSyncChecking"));
+    dm_growth_ui_action("sync-now");
+    assert(sync_clicks==1);
+    network=GG_SYNC_READY;
+    dm_growth_ui_tick();
+    assert(dm_growth_ui_view()->buttons[0].enabled&&!strcmp(dm_growth_ui_view()->status,"dmGrowthSynced"));
+    network=GG_SYNC_DISCONNECTED;
+    dm_growth_ui_tick();
+    assert(!dm_growth_ui_view()->buttons[0].enabled&&!strcmp(dm_growth_ui_view()->status,"dmSyncDisconnected"));
+    sync_clicks=0;
     state = gg_store_view(store);
     assert(!strcmp(field(state, "status")->valuestring, "synced"));
     assert(field(field(state, "document"), "stage")->valueint == (!strcmp(choice, "use-local") ? 2 : 1));

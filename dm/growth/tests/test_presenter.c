@@ -27,6 +27,19 @@ static void image_art_test(void){
  *(const char**)(widget+8)="InventoryItem";memcpy(original,widget,sizeof widget);image_art_apply(w,&style);assert(!memcmp(original,widget,sizeof widget));
  *(const char**)(widget+8)="TouchGG_Label0";*(uint64_t*)widget=0x10000000+DM_VT_TEXT;memcpy(original,widget,sizeof widget);image_art_apply(w,&style);assert(!memcmp(original,widget,sizeof widget));
 }
+static void touch_confirmation_test(void){
+ unsigned char widget[0x100]={0};
+ uint64_t frame=(uint64_t)widget;
+ *(const char**)(widget+8)="TouchGG_Selection";
+ ui_show_ours(frame,guide_selection_mode(GG_UI_CONFIRM,1,0));
+ assert(widget[0x50]&&!widget[0x51]); /* visible; tap reaches Cancel */
+ ui_show_ours(frame,guide_selection_mode(GG_UI_GOALS,1,0));
+ assert(!widget[0x50]&&!widget[0x51]);
+ assert(!guide_selection_mode(GG_UI_CONFIRM,0,0));
+ assert(guide_selection_mode(GG_UI_GOALS,1,1)==1);
+ assert(guide_selection_mode(GG_UI_CONFIRM,0,1)==1);
+ puts("PASS: handheld touch confirmation has a non-interactive default frame; directional and desktop modes preserved");
+}
 static void scroll_test(void){
  int bookmarks[GG_UI_MAX_DEPTH+1]={0};
  assert(guide_scroll_bookmark(bookmarks,1,2,87)==0);     /* goals -> Lore */
@@ -47,7 +60,7 @@ static void scroll_test(void){
  puts("PASS: independent item scroll, nested return, discrete wheel overshoot and boundary stop");
 }
 int main(void){
- tabs_test();image_art_test();scroll_test();
+ tabs_test();image_art_test();scroll_test();touch_confirmation_test();
  atomic_store(&points_scope,1);atomic_store(&points_generation,7);
  assert(dm_growth_points_pointer(1,1));assert(dm_growth_points_pointer(2,1));assert(atomic_exchange(&points_event,0)==((7ull<<32)|0x101));
  assert(!dm_growth_points_pointer(2,1));assert(!atomic_load(&points_event));

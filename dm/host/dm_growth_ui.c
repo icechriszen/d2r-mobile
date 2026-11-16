@@ -73,6 +73,11 @@ uint64_t dm_growth_points_hit(uint64_t root,int x,int y){
 }
 // 2 keeps a control visible but disabled, without changing original widgets.
 static void ui_show_ours(uint64_t w,int yes){if(!own(w))return;*(uint8_t*)(w+0x50)=yes!=0;*(uint8_t*)(w+0x51)=yes==1;}
+// ui_show_ours mode 2 draws the touch default without accepting taps.
+static int guide_selection_mode(int page,int mobile,int directional){
+    if(directional)return 1;
+    return mobile&&page==GG_UI_CONFIRM?2:0;
+}
 static void rect(uint64_t w,int x,int y,int width,int height){
     if(!own(w))return;int32_t *p=(int32_t*)(w+0x70),v[4]={x,y,width,height};if(!memcmp(p,v,sizeof v))return;
     memcpy(p,v,sizeof v);((void(*)(uint64_t))*(uint64_t*)(*(uint64_t*)w+0x10))(w);
@@ -274,7 +279,8 @@ void dm_growth_ui_pump(uint64_t root){
     }
     rect(rows,0,0,1640,content_height);
     int dm_padmode_current(void);int controller_mode=dm_padmode_current(),pad=controller_mode||atomic_load(&keyboard_focus);uint64_t selector=find(w,"TouchGG_Selection",0);
-    rect(selector,pad?row_x+(v->selection%columns)*850:99999,start+(v->selection/columns)*row_height-12,mobile?1010:754,mobile?260:197);
+    int selection_mode=guide_selection_mode(v->page,mobile,pad);
+    rect(selector,selection_mode?row_x+(v->selection%columns)*850:99999,start+(v->selection/columns)*row_height-12,mobile?1010:754,mobile?260:197);
     uint64_t legend=find(w,"TouchGG_Legend",0),hint=find(w,"TouchGG_KeyboardHint",0);int dm_padmode_kbd(void);int kind=atomic_load(&last_input),controller=controller_mode&&(kind==2||(!kind&&!dm_padmode_kbd()));
     ui_show_ours(legend,controller);ui_show_ours(hint,!controller&&(kind==1||dm_padmode_kbd()));
     if(controller){void dm_padmode_cloud_legend(uint64_t,int,const char*);dm_padmode_cloud_legend(legend,0,dm_ui("dmSyncConfirm"));dm_padmode_cloud_legend(legend,23,dm_ui("dmSyncBack"));}
@@ -283,7 +289,7 @@ void dm_growth_ui_pump(uint64_t root){
     if(scroll&&view){int off=-*(int32_t*)(view+0x74),top=start+(v->selection/columns)*row_height-12,bottom=top+(mobile?260:197);last_offset=off;uint64_t dm_guest_frame(void);
         // 原版九宫格选中框不遵守滚动区的文字/按钮裁剪，离开可视区域时必须主动隐藏。
         // The native nine-tile selector ignores the scroll scissor used by text/buttons; explicitly hide it outside the viewport.
-        ui_show_ours(selector,pad&&top>=off&&bottom<=off+viewport);
+        ui_show_ours(selector,top>=off&&bottom<=off+viewport?selection_mode:0);
         if(adjusting&&dm_guest_frame()%4==0){void dm_ui_wheel_on(uint64_t,int);
             int target=target_offset>max_offset?max_offset:target_offset;
             int low=adjusting==1?target-20:bottom-viewport;

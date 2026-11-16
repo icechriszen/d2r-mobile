@@ -20,7 +20,9 @@
 static _Atomic int ready,keyboard_focus,layout_rebuilt,last_input;
 static _Atomic int points_scope,points_refresh,points_reset;
 static _Atomic uint32_t points_generation;
+enum { POINT_TOGGLE = 1, POINT_LOCATE, POINT_POINTER_LOCATE };
 static _Atomic uint64_t points_event;
+static int located_stat = -1;  // Game thread only. No widget pointer survives a panel rebuild.
 static _Atomic uint64_t points_release;
 static void points_queue(int action){int scope=atomic_load(&points_scope);if(scope){
     // Locating can move focus beneath a held Confirm. Require its release
@@ -36,8 +38,10 @@ int dm_growth_points_key(int key,int down){
 }
 int dm_growth_points_pointer(int phase,int hit){
     static int pressed,scope;static uint32_t generation;
-    if(phase==1){pressed=hit;scope=atomic_load(&points_scope);generation=dm_ui_gen();return hit!=0;}
-    if(phase==2){int old=pressed;pressed=0;if(old&&old==hit&&scope==atomic_load(&points_scope)&&generation==dm_ui_gen())points_queue(hit);return old!=0;}
+    if(phase==1){
+        if(!hit)located_stat=-1;
+        pressed=hit;scope=atomic_load(&points_scope);generation=dm_ui_gen();return hit!=0;}
+    if(phase==2){int old=pressed;pressed=0;if(old&&old==hit&&scope==atomic_load(&points_scope)&&generation==dm_ui_gen())points_queue(hit==POINT_LOCATE?POINT_POINTER_LOCATE:hit);return old!=0;}
     return 0;
 }
 static char rendered_actions[GG_UI_ACTIONS][64];static unsigned rendered_generation;static int rendered_page;
@@ -133,7 +137,7 @@ uint64_t dm_growth_ui_filter(uint64_t buttons,int32_t *lx,int32_t *ly,int32_t *r
 void dm_growth_ui_on_message(const char *cat,const char *act,const char *arg){
     if(!cat||!act||!arg||strcmp(cat,"PanelManager")||strcmp(act,"ClosePanel"))return;
     if(!strcmp(arg,"TouchGG_PointToggle")){points_queue(1);return;}
-    if(!strcmp(arg,"TouchGG_PointLocate")){points_queue(2);return;}
+    if(!strcmp(arg,"TouchGG_PointLocate")){points_queue(POINT_POINTER_LOCATE);return;}
     if(!strcmp(arg,"TouchGG_Back")){dm_growth_ui_action("back");return;}
     if(!strncmp(arg,"TouchGG_Action",14)){
         int index=atoi(arg+14);const gg_ui_view *v=dm_growth_ui_view();if(index>=0&&index<v->count&&v->page==rendered_page&&v->generation==rendered_generation&&v->buttons[index].enabled&&!strcmp(rendered_actions[index],v->buttons[index].action)){
@@ -341,9 +345,29 @@ static void point_controls(uint64_t panel,const gg_points_view *v,int attributes
         ui_show_ours(find(w,"TouchGG_PointGlyph",0),show&&pad);
     }
 }
+static const char *const stat_buttons[] = {
+    "StrengthPointButton", "DexPointButton", "VitalityPointButton", "EnergyPointButton"
+};
+
+static void stat_highlight(uint64_t panel, const gg_points_view *v) {
+    if (!v->active || !v->stat_enabled || v->next_stat != located_stat)
+        located_stat = -1;
+    uint64_t layer = find(panel, "LevelUpInfo", 0);
+    uint64_t marker = find(layer, "TouchGG_StatHighlight", 0);
+    uint64_t target = located_stat >= 0 ? find(layer, stat_buttons[located_stat], 0) : 0;
+    int visible = target && *(uint8_t *)(target + 0x50) && *(uint8_t *)(target + 0x51);
+    if (marker && visible) {
+        int32_t *button = (int32_t *)(target + 0x70);
+        int32_t *image = (int32_t *)(marker + 0x70);
+        rect(marker, button[0], button[1], image[2], image[3]);
+    }
+    ui_show_ours(marker, visible ? 2 : 0);
+}
+
 static void points_pump(uint64_t root){
     int scope=points_panel_scope(root);static int last_scope,pending_skill=-1,pending_tries;
-    if(scope!=last_scope||atomic_exchange(&points_reset,0)){pending_skill=-1;last_scope=scope;atomic_store(&points_refresh,1);}
+    int reset=atomic_exchange(&points_reset,0);
+    if(scope!=last_scope||reset){located_stat=-1;pending_skill=-1;last_scope=scope;atomic_store(&points_refresh,1);}
     if(!scope){atomic_store(&points_scope,0);atomic_store(&points_event,0);return;}
     uint64_t panel=dm_ui_top(root,scope==1?"SkillsTreePanel":"CharacterStatsPanel");
     static gg_points_view cached;static uint64_t updated;static int language=-1;uint64_t dm_guest_frame(void);uint64_t frame=dm_guest_frame();
@@ -354,16 +378,23 @@ static void points_pump(uint64_t root){
     atomic_store(&points_generation,generation);atomic_store(&points_scope,cached.active?scope:0);
     if(cached.active&&(uint32_t)(event>>32)==generation&&((event>>8)&255)==(unsigned)scope){
         int action=event&255;
-        if(action==1){dm_growth_points_toggle(scope==2);dm_growth_points_view(&cached);pending_skill=-1;}
-        else if(action==2&&scope==1&&cached.skill_enabled&&cached.next_skill>=0){
+        int pointer_locate=action==POINT_POINTER_LOCATE;
+        if(pointer_locate)action=POINT_LOCATE;
+        if(action==POINT_TOGGLE){dm_growth_points_toggle(scope==2);dm_growth_points_view(&cached);pending_skill=-1;located_stat=-1;}
+        else if(action==POINT_LOCATE&&scope==1&&cached.skill_enabled&&cached.next_skill>=0){
             pending_skill=cached.next_skill;pending_tries=0;
             int index=skill_tab(panel,pending_skill);
             if(index>=0){char tab[16];snprintf(tab,sizeof tab,"%d",index);
                 void dm_ui_send(const char*,const char*,const char*);dm_ui_send("SkillsTreePanelMessage","ActivateTab",tab);}
             else pending_skill=-1;
-        }else if(action==2&&scope==2&&cached.stat_enabled&&cached.next_stat>=0){
-            const char *names[]={"StrengthPointButton","DexPointButton","VitalityPointButton","EnergyPointButton"};
-            dm_ui_focus_widget_now(find(panel,names[cached.next_stat],0));
+        }else if(action==POINT_LOCATE&&scope==2&&cached.stat_enabled&&cached.next_stat>=0){
+            if (cached.next_stat < 4) {
+                int focused = dm_ui_focus_widget_now(find(panel, stat_buttons[cached.next_stat], 0));
+                // A touch does not keep the native controller hover visible.
+                // Show the original stat indicator until the next pointer action.
+                // Directional input continues to use its own moving focus.
+                located_stat = pointer_locate || !focused ? cached.next_stat : -1;
+            }
         }
     }
     const gg_points_view v=cached;point_controls(panel,&v,scope==2);
@@ -382,6 +413,7 @@ static void points_pump(uint64_t root){
         ui_show_ours(summary,visible.active&&!*selected);ui_show_ours(detail,visible.active&&*selected);
         if(visible.active){text(summary,v.summary);rect(detail,-440,200,415,1100);text(detail,selected);}
     }else{
+        stat_highlight(panel,&v);
         int show=v.active&&v.stat_enabled;uint64_t summary=find(panel,"TouchGG_PointsSummary",0);ui_show_ours(summary,show);if(show){rect(summary,1400,20,1270,145);text(summary,v.attribute_summary);}
         for(int i=-1;i<4;i++){
             const char *value=i<0?v.attribute_budget:v.stats[i],*newline=strchr(value,'\n');char first[384];size_t length=newline?(size_t)(newline-value):strlen(value);if(length>=sizeof first)length=sizeof first-1;memcpy(first,value,length);first[length]=0;

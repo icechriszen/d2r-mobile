@@ -59,7 +59,43 @@ static void scroll_test(void){
  assert(guide_scroll_step(&m,260,100,350)==0);           /* selected row visible */
  puts("PASS: independent item scroll, nested return, discrete wheel overshoot and boundary stop");
 }
+
+static void marker_layout_changed(uint64_t widget){(void)widget;}
+
+static void stat_locate_test(void){
+    uint64_t layer[32]={0}, marker[32]={0}, buttons[4][32]={0}, children[5];
+    uint64_t vtable[3]={0,0,(uint64_t)marker_layout_changed};
+    marker[0]=(uint64_t)vtable;marker[1]=(uint64_t)"TouchGG_StatHighlight";
+    layer[1]=(uint64_t)"LevelUpInfo";layer[0x58/8]=(uint64_t)children;layer[0x60/8]=5;
+    children[4]=(uint64_t)marker;
+    gg_points_view view={.active=1,.stat_enabled=1};
+    int32_t *image=(int32_t*)((uint8_t*)marker+0x70);
+    image[2]=115;image[3]=110;
+    for(int i=0;i<4;i++){
+        children[i]=(uint64_t)buttons[i];buttons[i][1]=(uint64_t)stat_buttons[i];
+        ((uint8_t*)buttons[i])[0x50]=((uint8_t*)buttons[i])[0x51]=1;
+        int32_t *xy=(int32_t*)((uint8_t*)buttons[i]+0x70);
+        xy[0]=512+2*i;xy[1]=333+57*i;
+    }
+    for(int i=0;i<4;i++){
+        located_stat=view.next_stat=i;
+        stat_highlight((uint64_t)layer,&view);
+        assert(((uint8_t*)marker)[0x50]&&!((uint8_t*)marker)[0x51]);
+        assert(image[0]==512+2*i&&image[1]==333+57*i&&image[2]==115&&image[3]==110);
+    }
+    view.next_stat=-1;stat_highlight((uint64_t)layer,&view);
+    assert(located_stat==-1&&!((uint8_t*)marker)[0x50]);
+    located_stat=view.next_stat=1;view.stat_enabled=0;stat_highlight((uint64_t)layer,&view);
+    assert(located_stat==-1&&!((uint8_t*)marker)[0x50]);
+    atomic_store(&points_scope,2);atomic_store(&points_generation,generation);
+    assert(dm_growth_points_pointer(1,POINT_LOCATE)&&dm_growth_points_pointer(2,POINT_LOCATE));
+    assert((atomic_exchange(&points_event,0)&255)==POINT_POINTER_LOCATE);
+    located_stat=2;assert(!dm_growth_points_pointer(1,0)&&located_stat==-1);
+    puts("PASS: Locate follows each original stat button; marker is visible without pointer capture and clears on input, no points or disabled template");
+}
+
 int main(void){
+ stat_locate_test();
  tabs_test();image_art_test();scroll_test();touch_confirmation_test();
  atomic_store(&points_scope,1);atomic_store(&points_generation,7);
  assert(dm_growth_points_pointer(1,1));assert(dm_growth_points_pointer(2,1));assert(atomic_exchange(&points_event,0)==((7ull<<32)|0x101));

@@ -3,6 +3,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
     <application
         android:label="@string/dmAndroidName"
@@ -41,5 +42,9 @@
             <meta-data android:name="vivoWidgetVersion" android:value="1" />
             <meta-data android:name="vivo.widget.description" android:resource="@string/dmAndroidWidgetDescription" />
         </receiver>
+        <!-- 暂停菜单「分享诊断日志」的文件只经分享意图上的一次性授权给出去（#216，ShareLogProvider） -->
+        <!-- The pause menu's Share Diagnostics file only goes out through the share intent's one-off grant (#216, ShareLogProvider) -->
+        <provider android:name=".ShareLogProvider" android:authorities="${applicationId}.sharelog"
+            android:exported="false" android:grantUriPermissions="true" />
     </application>
 </manifest>

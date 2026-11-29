@@ -49,6 +49,9 @@ def generate():
   if kind:assert rr['code']==p['base']
   else:
    nr=[int(rr[f'Rune{k}'][1:])-1 for k in range(1,7) if rr.get(f'Rune{k}')];assert len(nr)>=2 and all(0<=x<33 for x in nr)
+   max_sockets=integer(b,'gemsockets')
+   if len(nr)>max_sockets:
+    raise ValueError(f"{p['id']} needs {len(nr)} sockets, but {b['name']} ({p['base']}) supports at most {max_sockets}")
   assert p['key'] in names and p['base'] in assets
   unique_key=re.sub(r'[^a-z0-9]+','_',p['key'].lower().replace("'",'')).strip('_')
   asset=uassets[unique_key]['normal'] if kind else assets[p['base']]['asset'];path=f'items/{cat}/{asset}'

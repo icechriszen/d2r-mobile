@@ -14,7 +14,7 @@ clang "${FLAGS[@]}" -Wno-unused-function -Wl,-dead_strip "$ROOT/growth/tests/tes
 "$OUT/presenter"
 clang "${FLAGS[@]}" -Wno-unused-function -Wl,-dead_strip "$ROOT/growth/tests/test_drops.c" "$ROOT/growth/dm_growth_core.c" "$ROOT/sync/vendor/cJSON.c" -o "$OUT/drops"
 "$OUT/drops"
-for NAME in store ui goal_conflict; do
+for NAME in store ui goal_conflict stealth; do
  clang "${FLAGS[@]}" "$ROOT/growth/dm_growth_core.c" "$ROOT/growth/dm_growth_store.c" "$ROOT/growth/dm_growth_ui.c" "$ROOT/sync/dm_snapshot.c" "$ROOT/sync/vendor/cJSON.c" "$ROOT/growth/tests/test_$NAME.c" -o "$OUT/$NAME"
  "$OUT/$NAME"
 done

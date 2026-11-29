@@ -29,7 +29,7 @@
       "id": "malice",
       "kind": "runeword",
       "key": "Runeword81",
-      "base": "ssd"
+      "base": "crs"
     },
     {
       "id": "leaf",
@@ -77,7 +77,7 @@
       "id": "rhyme",
       "kind": "runeword",
       "key": "Runeword120",
-      "base": "buc"
+      "base": "sml"
     },
     {
       "id": "smoke",

@@ -1,3 +1,5 @@
+#include "../growth/generated/catalog.h"
+#include "../growth/dm_growth_native.h"
 // 符文之语助手（长按匹配的带孔底材打开清单；符文齐且此刻可取用才出「一键合成」，点了直接镶；不弹任何提示框）。
 // 地址为 3.3.94012 原映像偏移。全部在游戏主线程（取手柄处每帧 / 界面消息回调）上跑。
 //
@@ -159,12 +161,44 @@ static int base_ok(uint8_t *b, uint64_t it, uint64_t t) {
     uint64_t ir = *(uint64_t *)(t + 0x15c0); uint32_t cls = *(uint32_t *)(it + 4); if (!ir || cls >= *(uint32_t *)(t + 0x15c8) || *(uint8_t *)(ir + (uint64_t)cls * 0x1c0 + 0x13a)) return 0;
     return sockets(b, it) > 0 && !filled(it);
 }
+// Reuse exact original type/exclusion/socket checks for a tracked base.
+int dm_growth_matches_base(uint8_t *b,uint64_t it,const char *key){
+    uint64_t t=tables(b,it);if(!t||!base_ok(b,it,t))return 0;uint64_t records=*(uint64_t*)(t+0x1880),n=*(uint64_t*)(t+0x1888);if(!records||n>4096)return 0;
+    int ns=((int(*)(uint64_t,int,int))(b+0x5b9290))(it,194,0);
+    for(uint64_t i=0;i<n;i++){const uint8_t *e=(const uint8_t*)(records+i*0xe8);if(strncmp((const char*)e,key,64)||!e[0x44]||(e[0xe4]&2))continue;
+        int nr=0;for(int k=0;k<6;k++)nr+=*(const int32_t*)(e+0x5c+4*k)>=1;if(nr!=ns)return 0;
+        for(int k=0;k<3;k++){int type=*(const int16_t*)(e+0x56+2*k);if(type&&is_type(b,it,type))return 0;}
+        for(int k=0;k<6;k++){int type=*(const int16_t*)(e+0x4a+2*k);if(type&&is_type(b,it,type))return 1;}return 0;
+    }return 0;
+}
 static void count_have(uint8_t *b, uint64_t pl, int cls, have_t *h) {
     memset(h, 0, sizeof *h); uint64_t us[3]; owners(b, pl, us);
     for (int o = 0; o < 3; o++) for (uint64_t it = first_item(us[o]); it; ) { uint64_t d = *(uint64_t *)(it + 0x10); if (!d) break;
         if ((int)*(uint32_t *)(it + 4) == cls && *(uint32_t *)(it + 0xc) == 0) { int pg = PAGE(d), st = *(uint8_t *)(d + 0x9c);
             if (st) h->stack += st; else if (o) h->shared++; else if (pg == PG_INV) h->inv++; else if (pg == PG_CUBE) h->cube++; else h->stash++; }
         it = *(uint64_t *)(d + 0xb0); }
+}
+// 只统计已加载页；缺失页保持未知，不据此宣称材料不足。
+// Count loaded pages only. Missing pages remain unknown rather than absent.
+void dm_growth_inventory(gg_inventory *out,const char *name){
+    memset(out,0,sizeof *out);uint8_t *b=rb();uint64_t pl=b?player(b):0;if(!pl)return;
+    int pouch[GG_RUNES]={0},gems[GG_GEMS]={0};unsigned before=0,after=0;int known=dm_growth_pouch(name,pouch,gems,&before);uint64_t us[3];owners(b,pl,us);if(us[1]==pl)us[1]=0;
+    for(int o=0;o<3;o++){
+        uint64_t inv=us[o]?*(uint64_t*)(us[o]+0x90):0;if(!inv||*(uint32_t*)inv!=0x01020304)continue;
+        if(!o)out->covered|=(1u<<GG_BAG)|(1u<<GG_CUBE);out->observed|=o==0?((1u<<GG_BAG)|(1u<<GG_CUBE)|(1u<<GG_PERSONAL)):o==1?(1u<<GG_MATERIALS):(1u<<GG_SHARED);
+        int guard=0;uint64_t it=first_item(us[o]);for(;it&&guard++<4096;){uint64_t d=*(uint64_t*)(it+0x10);if(!d){memset(out,0,sizeof *out);return;}uint64_t next=*(uint64_t*)(d+0xb0);
+            if(*(uint32_t*)it==4&&*(uint32_t*)(it+0xc)==0){uint32_t code=((uint32_t(*)(uint64_t))(b+0x570260))(it);unsigned a=(code>>8)&255,z=(code>>16)&255;
+                if((code&255)=='r'&&a>='0'&&a<='3'&&z>='0'&&z<='9'){int r=(int)(a-'0')*10+(int)(z-'0')-1;int page=PAGE(d),scope=o==1?GG_MATERIALS:o==2?GG_SHARED:page==PG_INV?GG_BAG:page==PG_CUBE?GG_CUBE:page==PG_STASH?GG_PERSONAL:-1;
+                    if(r>=0&&r<GG_RUNES&&scope>=0){int count=*(uint8_t*)(d+0x9c);out->rune[scope][r]+=count?count:1;}
+                }
+                int page=PAGE(d),scope=o==1?GG_MATERIALS:o==2?GG_SHARED:page==PG_INV?GG_BAG:page==PG_CUBE?GG_CUBE:page==PG_STASH?GG_PERSONAL:-1;
+                if(scope>=0)for(size_t g=0;g<GG_GEM_COUNT;g++)if(!memcmp(&code,gg_gem_codes[g],3)){int count=*(uint8_t*)(d+0x9c);out->gem[scope][g]+=count?count:1;}
+            }if(next==it){memset(out,0,sizeof *out);return;}it=next;
+        }if(it){memset(out,0,sizeof *out);return;}
+    }
+    int check[GG_RUNES],check_gems[GG_GEMS];int still=dm_growth_pouch(name,check,check_gems,&after);
+    if(before!=after||known!=still){memset(out,0,sizeof *out);return;}
+    if(known){memcpy(out->rune[GG_POUCH],pouch,sizeof pouch);memcpy(out->gem[GG_POUCH],gems,sizeof gems);out->covered|=1u<<GG_POUCH;}
 }
 static int find_lvoff(uint64_t t) {   // 锚点与找法见 dm_rwlv_core.c；找不到（或不唯一）返回 -1，清单不显示等级 | anchors and the search are in dm_rwlv_core.c; returns -1 when not found (or not unique), and the list then shows no level
     uint64_t ir = *(uint64_t *)(t + 0x15c0); uint32_t in = *(uint32_t *)(t + 0x15c8); int o = ir ? dm_rw_find_lvoff((const uint8_t *)ir, in, 0x1c0) : -1;
@@ -695,4 +729,11 @@ void dm_runeword_pump(void) {   // 取手柄处每帧调（游戏主线程，dm_
             it = *(uint64_t *)(d + 0xb0); } }
         LOG("测试 DM_TEST_RW_LIST：第 %.1f 秒共 %d 件符文之语物品", sec, n); }
     if (go > 0 && sec >= go) { go = -1; LOG("测试 DM_TEST_RW_GO：第 %.1f 秒点第一行「一键合成」", sec); job_start(b, 0); }
+}
+
+/* Read-only preview for the guide; uses the same original generator as Chronicle. */
+int dm_growth_runeword_description(const char *key,char *out,size_t cap){
+ uint8_t *b=rb();if(!b||!key)return 0;uint64_t pl=player(b),t=pl?tables(b,pl):0;if(!t)return 0;
+ uint64_t rows=*(uint64_t*)(t+0x1880);uint32_t count=*(uint32_t*)(t+0x1888);if(!rows||count>4096)return 0;
+ for(uint32_t i=0;i<count;i++){const char *name=(const char*)(rows+(uint64_t)i*0xe8);if(!strncmp(name,key,64))return rw_desc(b,(int)i,out,cap);}return 0;
 }

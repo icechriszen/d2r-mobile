@@ -1,5 +1,7 @@
 #pragma once
 #include <stdint.h>
+/* Main-thread focus only: never sends Confirm or spends a point. */
+int dm_ui_focus_widget_now(uint64_t widget);
 
 // 界面代号：游戏每重建一次界面（切手柄 / 触屏布局与运行模式的通知被游戏取走、切语言、面板卸载、前端 ↔ 局内、顶层面板换了一批）加 1。
 // 重建会释放旧控件；跨帧留着的控件裸指针再读就是野指针（腰带补满崩溃），只比身份的也会被新控件复用旧地址骗过。

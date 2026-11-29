@@ -21,6 +21,10 @@ This fork adds optional, self-hosted **Cloudflare Workers + private R2** save sy
 
 An isolated iPhone → Android → Mac → iPhone gameplay/save/upload/reopen cycle has been verified, including character, inventory and shared-stash progress. Touch, mouse/wheel and Android gamepad operation were checked on the tested devices. This does not establish exhaustive coverage of expansion modes or other hardware combinations. R2 sync for HarmonyOS, tvOS and the original Windows game is outside this implementation's scope.
 
+## Leveling Guide development
+
+The nine-module Leveling Guide is under native integration and isolated testing. It adds class routes, equipment goals, recipes, source advice, drop reminders, independent goal sync, and templates on the original Skill Tree and Character screens. See the [English guide](docs/LEVELING_GUIDE.md) or [中文说明](docs/LEVELING_GUIDE.zh-CN.md) for controls, generation, and service configuration. Native three-platform acceptance is still pending.
+
 <p align="center">
   <img src="https://github.com/jhaizhou-ops/d2r-mobile/releases/download/assets/hero_en.jpg" width="100%" alt="The game filling the whole edge-to-edge screen of an iPhone: Harrogath on Hell, with the red portal to the Greater Rift">
 </p>
@@ -266,6 +270,7 @@ This project is implemented and verified on the Switch release 1.0.34.0 (which c
 
 | Your device | How | Steps |
 |---|---|---|
+| iPhone / iPad, with an Apple silicon Mac (easiest) | One-click packing and install with S2Arm | "Easiest: one click with S2Arm" below |
 | iPhone / iPad, with an Apple silicon Mac | A full build from source | "With a Mac: three steps" below |
 | iPhone / iPad, without a Mac | Download a shell with no game content and add your game content on Windows / Linux | "Without a Mac" below and [docs/NO_XCODE.md](docs/NO_XCODE.md) |
 | Mac (Apple silicon) | Build a native macOS App | "Playing directly on a Mac" below and [docs/MAC.md](docs/MAC.md) |
@@ -282,6 +287,16 @@ The two routes for iPhone / iPad compared:
 | Instructions | The three steps below | [docs/NO_XCODE.md](docs/NO_XCODE.md) |
 
 The Apple account used for signing: a paid developer account gives you everything; a free Apple ID works too (no iCloud save sync, and the app has to be re-signed and reinstalled every 7 days). Self-hosted [R2 sync](services/save-sync/README.md) remains available with a free account; the signing renewal requirement is unchanged. The full list of dependencies is in [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
+
+### Easiest: one click with S2Arm (recommended)
+
+[S2Arm](https://github.com/jhaizhou-ops/S2Arm) is our general Switch porting launcher, and D2R Mobile is the first "downstream deep port" registered in it: when you export this game in S2Arm, it asks whether to use the D2R Mobile route; once chosen, the packing underneath is this repository, and importing, packing, installing and pushing the game resources are all buttons in S2Arm — no terminal, no packing tools to install yourself.
+
+1. Install S2Arm on an Apple silicon Mac ([s2arm.com](https://s2arm.com)) and let its environment check install whatever is missing; sign in to your Apple ID in Xcode (for signing).
+2. Add your game package (.xci / .nsp, with the 1.0.34.0 update) and prod.keys to S2Arm.
+3. On the Export page tick iPhone / iPad and click Export; when the confirmation page appears, choose "Use D2R-Mobile"; when it is done click "Install on iPhone". Your phone gets a separate D2R Mobile app, the game resources are pushed in by S2Arm, and it opens straight to the main menu.
+
+Status: iPhone / iPad on iOS 26 and later works end to end (packed on a Mac, installed on an iPhone over Wi-Fi, in game); the older-API build for iOS 18 – 25 is not in S2Arm yet. Android, HarmonyOS, the native Mac version and S2Arm on Windows are not connected yet; use the sections below. S2Arm uses the `D2RMobile-s2arm-bundle.zip` attached to every release of this repository; the contract between the two is in [docs/S2ARM.md](docs/S2ARM.md).
 
 ### With a Mac: three steps
 

@@ -24,7 +24,7 @@
 set -u
 KIND=debug; [ "${1:-}" = release ] && { KIND=release; shift; }
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); DM=$(cd "$HERE/../.." && pwd)
-ROOT=${DM_ROOT:-$HOME/dm-work}; O=$ROOT/build/android_shell; G=$O/gen
+ROOT=${DM_ROOT:-$HOME/dm-work}; O=${DM_ANDROID_SHELL_OUT:-$ROOT/build/android_shell}; G=$O/gen
 ROMFS=${DM_ROMFS_SRC:-$ROOT/data/switch/3.3.94012/Update/RomFS}
 PY=${DM_PYTHON:-$ROOT/build/cache/dm/venv/bin/python}
 export JAVA_HOME=${JAVA_HOME:-$(brew --prefix openjdk@17 2> /dev/null)/libexec/openjdk.jdk/Contents/Home}
@@ -43,6 +43,10 @@ t "用本机游戏文件生成真表"
 cp "$O/ref/native_art/dm_touch_native_art.c" "$G/" && cp "$G/dm_vault_tab.h" "$G/dm_hud_exp.h" "$G/dm_touch_native_art.c" "$O/ref/" || die "拷真表失败"
 "$PY" "$DM/ios/tools/shell_stubs.py" data-gen "$G" "$O/ref/derived.tsv" || die "拆表失败"
 "$PY" "$DM/ios/tools/shell_stubs.py" stubs-gen "$G" || die "写替身失败"
+# The guide catalog follows the same split as the original derived tables.
+"$PY" "$DM/tools/gen_growth_data.py" --romfs "$ROMFS" || die "生成成长助手数据失败"
+"$PY" "$DM/tools/growth_shell.py" data "$DM/growth/generated/catalog.json" "$O/ref/derived.tsv" || die "拆分成长助手数据失败"
+"$PY" "$DM/tools/growth_shell.py" stub "$DM/growth/generated/catalog.json" "$W/dm/growth/generated/catalog.h" || die "生成成长助手替身失败"
 t "构建 APK"
 if [ $KIND = release ]; then
   SIGN=${DM_ANDROID_SIGN:-$HOME/.config/dm-android/release.env}; [ -f "$SIGN" ] || die "没有正式钥匙配置 $SIGN"
@@ -58,6 +62,7 @@ cp "$OUT" "$O/D2RMobile-android.apk" || die "没找到构建出的 APK"
 # Check: no game content in the APK -- strings from the real tables (the chronicle vault's item keys and icon paths, only those not already in the source: the string table and others carry item names) must not appear in the native library,
 #   and no game program / shader bundles / overlay may be packed
 A=$O/D2RMobile-android.apk; L=$O/libdm.so; unzip -p "$A" lib/arm64-v8a/libdm.so > "$L" || die "APK 里没有 lib/arm64-v8a/libdm.so"
+"$PY" "$DM/tools/growth_shell.py" audit "$DM/growth/generated/catalog.json" "$L" || die "成长助手表没有完全拆分"
 n=0; hit=0
 while IFS= read -r k; do [ ${#k} -ge 6 ] || continue; git -C "$DM" grep -qF -- "$k" -- . && continue
   n=$((n + 1)); LC_ALL=C grep -qaF -- "$k" "$L" && { hit=$((hit + 1)); echo "  原生库里有：$k"; }

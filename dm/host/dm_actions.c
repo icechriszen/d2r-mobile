@@ -1,3 +1,7 @@
+#include "dm_unit.h"
+#include "../growth/dm_growth_ui.h"
+#include "../growth/dm_growth_native.h"
+#include "../growth/generated/catalog.h"
 // 商人买卖、属性 / 技能加点的宿主入口。全部复用游戏手柄版自己的路径（地址为 3.3.94012 原映像偏移）：
 //   买 / 卖：main+0x433e50(玩家, 物品, 0 买 / 1 卖, 0, 1 免确认, 0)——商人面板手柄键（0x40adb4 → 0x40acf4）与背包格手柄卖出（0x3cbea0）调的同一个；
 //            它自己做「正在和 NPC 交互」「距上次交易 ≥500 ms」等检查，再发 0x32 / 0x33 包；钱不够 / 背包满由服务端拒。
@@ -70,6 +74,12 @@ static _Atomic int g_sort = -1, g_rname;
 static _Atomic int g_held_equip = -1;
 void dm_held_equip(int bodyloc) { if ((bodyloc & 0xff) > 0 && (bodyloc & 0xff) < 16) atomic_store(&g_held_equip, bodyloc); }   // 低 8 位 = 身体栏位；0x100 = 落点是佣兵面板里的格 | Low 8 bits = body location; 0x100 = the drop point is a cell in the mercenary panel
 void dm_inv_sort(int page) { if (page == 0 || page == 3 || page == 4) atomic_store(&g_sort, page); }
+// 一个请求打成一个 64 位：位 63 = 有请求，位 40–47 属主类型，位 32–39 页，低 32 位属主单位号 | One request packed in 64 bits: bit 63 = pending, bits 40-47 owner type, bits 32-39 page, low 32 bits owner unit id
+static _Atomic uint64_t g_sort_grid;
+void dm_inv_sort_grid(uint32_t owner_id, uint32_t owner_type, int page) {
+    if (page < 0 || page > 255 || owner_type > 255) return;
+    atomic_store(&g_sort_grid, 1ull << 63 | (uint64_t)owner_type << 40 | (uint64_t)page << 32 | owner_id);
+}
 void dm_name_random(void) { atomic_store(&g_rname, 12); }
 int dm_name_taken(const char *name) {   // 一个角色一个目录（存档工作目录 / 角色名） | one directory per character (save working directory / character name)
     const char *dm_save_workdir(void); const char *wd = dm_save_workdir(); char pth[1200];
@@ -180,6 +190,42 @@ static int a_skill_block(uint8_t *b, uint64_t pl, int skill, int points) {
     // 5: stuck at "no Greater Rift cleared, already at the original cap of 20": this slot holds a skill whose cap was 20 and becomes 40 once unlocked, and its base level is already 20
     if (dm_skill_cap() > 20 && !dm_rift_cleared_any() && a_skill_base(pl, skill) >= 20 && a_skill_base(pl, skill) < dm_skill_cap() && *(int16_t *)(uintptr_t)(rec + 0x184) == 20) return 5;
     return 4;
+}
+// 成长助手读取当前客户端数据，沿用实际加点验证；不改属性、技能或游戏存档。
+// Growth guidance copies current client data and uses the same validator as manual allocation.
+int dm_growth_sample(gg_live *out){
+    if(!out||!gg_catalog_ready())return 0;memset(out,0,sizeof *out);uint8_t *b=NULL;for(int i=0;i<g_nmod;i++)if(!strcmp(g_mod[i].name,"main"))b=(uint8_t*)g_mod[i].base;
+    if(!b)return 0;uint64_t pl=((uint64_t(*)(uint32_t))(b+0x45f9d0))(*(uint32_t*)(b+0x2d20e4c));if(!pl||*(uint32_t*)pl!=0)return 0;
+    gg_character *c=&out->character;c->class_id=*(int32_t*)(pl+4);c->mode=*(uint8_t*)(pl+0x1bd);if(c->class_id<0||c->class_id>7||c->mode<1||c->mode>3)return 0;
+    uint64_t data=*(uint64_t*)(pl+0x10);if(!data)return 0;size_t n=strnlen((const char*)data,sizeof out->name);if(!n||n>=sizeof out->name)return 0;memcpy(out->name,(const void*)data,n);
+    out->hardcore=(*(uint16_t*)(b+0x21278d5)>>2)&1;int (*stat)(uint64_t,int,int)=(void*)(b+0x5b9290);
+    c->level=stat(pl,12,0);c->stat_points=stat(pl,4,0);c->skill_points=stat(pl,5,0);c->difficulty=*(uint8_t*)(b+0x2d20b88);
+    if(c->level<1||c->level>99||c->stat_points<0||c->stat_points>10000||c->skill_points<0||c->skill_points>10000||c->difficulty>2)return 0;
+    uint64_t sl=*(uint64_t*)(pl+0x88),array=sl?*(uint64_t*)(sl+0x30):0,count=sl?*(uint64_t*)(sl+0x38):0;unsigned found=0;
+    // 与 dm_rift.c 的 gsb 相同：+0x30 基础数组，不读 +0xe8 的装备合计。
+    // Same base array as dm_rift.c gsb; +0xe8 is the equipment-inclusive total.
+    static const int stat_ids[4]={0,2,3,1};
+    if(array&&count<=4096)for(uint64_t i=0;i<count;i++){uint32_t key=*(uint32_t*)(array+8*i);for(int k=0;k<4;k++)if(key==(uint32_t)stat_ids[k]<<16){int v=*(int32_t*)(array+8*i+4);if(v>=0&&v<=1000000){c->base_stats[k]=v;found|=1u<<k;}}}
+    c->base_known=found==15;for(int k=0;k<4;k++)c->total_stats[k]=stat(pl,stat_ids[k],0);
+    for(int i=0;i<GG_MAX_SKILLS;i++)c->add_block[i]=-1;
+    uint64_t chain=*(uint64_t*)(pl+0x100),node=chain?*(uint64_t*)chain:0;
+    for(int k=0;node&&k<512;k++,node=*(uint64_t*)(node+8)){
+        uint64_t rec=*(uint64_t*)node;int id=rec?*(int16_t*)rec:-1;
+        if(id<0||id>=GG_MAX_SKILLS||*(int32_t*)(node+0x44)!=-1)continue;
+        // Attack, Throw and other common abilities have levels but cost no class points.
+        int owned=0;for(size_t i=0;i<GG_SKILL_COUNT;i++)if(gg_skills[i].id==id&&gg_skills[i].class_id==c->class_id){owned=1;break;}if(!owned)continue;
+        int learned=*(int32_t*)(node+0x38);c->skills[id]=learned<0?0:learned;
+        // Same effective-level bonus query as dm_autobuff.c; never used as hard points.
+        out->skill_bonus[id]=((int(*)(uint64_t,uint64_t,int))(b+0x5b1710))(pl,node,0);
+    }
+    uint64_t table=*(uint64_t*)(b+0x2d64a18+(uint64_t)c->mode*16),rules=table?*(uint64_t*)(table+0x11e8):0,rn=table?*(uint64_t*)(table+0x11f0):0;
+    if(!rules||rn>4096)return 0;static const int why[]={GG_OK,GG_NO_POINTS,GG_LEVEL,GG_PREREQUISITE,GG_CAP,GG_CAP};
+    for(size_t i=0;i<GG_SKILL_COUNT;i++){gg_skill sk=gg_skills[i];if(sk.class_id!=c->class_id||(uint64_t)sk.id>=rn)continue;uint64_t r=rules+(uint64_t)sk.id*0x2ec;
+        sk.level=*(int16_t*)(r+0x214);sk.cap=*(int16_t*)(r+0x184);if(sk.cap<1)sk.cap=20;for(int k=0;k<3;k++)sk.prerequisites[k]=*(int16_t*)(r+0x21e + 2*k);
+        int blocked=a_skill_block(b,pl,sk.id,c->skill_points);c->add_block[sk.id]=blocked>=0&&blocked<6?why[blocked]:GG_INVALID;out->skills[out->skill_count++]=sk;
+    }
+    c->area=dm_unit_level(pl);c->act=-1;for(size_t i=0;i<sizeof gg_level_acts/sizeof *gg_level_acts;i++)if(c->area>0&&gg_level_acts[i].level==c->area)c->act=gg_level_acts[i].act;
+    c->valid=1;dm_growth_inventory(&out->inventory,out->name);return 1;
 }
 // 技能硬点上限 20 → 40（「硬点放到 40 级上限吧」，秘境里人物能力要跟上怪物成长）。
 // 上限在哪判（读码）：客户端「能不能加」main+0xc368b0（0xc36a64–0xc36a90）与服务端收加点包 0x3b main+0x6db600（0x6db770–0x6db798）读的都是
@@ -593,6 +639,15 @@ void dm_actions_pump(void) {
     // First pass the original availability check main+0x3c213c(owner unit, page) (nothing held in hand, etc.); if it fails, do not call. When already sorted it sends no packet by itself
     { int sp = atomic_exchange(&g_sort, -1); if (sp >= 0 && pl) { int ok = ((int (*)(uint64_t, int))(b + 0x3c213c))(pl, sp) & 1; if (ok) ((void (*)(uint32_t, int))(b + 0x3c2320))(*(uint32_t *)(pl + 8), sp);
         LOG("整理：页 %d %s", sp, ok ? "已调原版整理" : "原版判定此刻不能整理（手上拿着物品等），没调"); } }
+    // 整理某个物品格（dm_inv_sort_grid）：同原版 0x3b2e58–0x3b2ea0——属主单位号 -1 且类型 6 时单位为空，否则按类型的单位桶表 main+0x2d603a0 + 类型 × 0x400
+    // 查单位（0x45f5f0(桶表, 号 & 0x7f, 号, 类型)），过可用判断 0x3c213c(单位, 页)，再调 0x3c2320(属主单位号, 页)
+    // Sort a given item grid (dm_inv_sort_grid): as the original 0x3b2e58–0x3b2ea0 -- with owner id -1 and type 6 the unit is null,
+    // otherwise the unit is looked up in the per-type unit bucket table main+0x2d603a0 + type × 0x400 (0x45f5f0(buckets, id & 0x7f, id,
+    // type)); then the availability check 0x3c213c(unit, page), then 0x3c2320(owner id, page)
+    { uint64_t r = atomic_exchange(&g_sort_grid, 0); if (r >> 63) { uint32_t id = (uint32_t)r, ty = (uint32_t)(r >> 40 & 0xff); int pg = (int)(r >> 32 & 0xff);
+        uint64_t unit = id == 0xffffffffu && ty == 6 ? 0 : ((uint64_t (*)(uint64_t, int, uint32_t, uint32_t))(b + 0x45f5f0))((uint64_t)(uintptr_t)b + 0x2d603a0 + ((uint64_t)ty << 10), (int)(id & 0x7f), id, ty);
+        int ok = ((int (*)(uint64_t, int))(b + 0x3c213c))(unit, pg) & 1; if (ok) ((void (*)(uint32_t, int))(b + 0x3c2320))(id, pg);
+        LOG("整理：物品格 属主 %u 类型 %u 页 %d（%s）%s", id, ty, pg, unit ? "找到单位" : "单位为空", ok ? "已调原版整理" : "原版判定此刻不能整理（手上拿着物品等），没调"); } }
     // 装备 / 卸下。装备：main+0x3cf394(_, 物品)——物品格手柄「按住确认键」分流里的自动装备（0x3cfc34 → 0x3cf394），它用 0x583b60 选栏位、调 0x3bb24c 发一个直达包（空位 0x56、与已装备的交换 0x59 等）。
     // 先照原版过两步判断：0x583b60(玩家, 物品, &栏位, 1, 0) 与 0x565950(玩家, 栏位, 物品, 1, 0)，不过就只播错误音（0x35f120(3,…)，原版同）。雇佣兵面板开着且他能穿（0x3be960）时改给雇佣兵（0x3bed60），同原版顺序。
     // 卸下：main+0x3bb24c(0, 栏位, 1, -1, 0)——装备栏控件「按住确认键」的终点（0x3d6b80），发 0x58 包；栏位号 = 物品数据 +0x54。原版外层的共同前提：手上没拿物品、物品没有待确认的操作（0x474990）、交易中（界面开关 0x2d5ff5e）不做
@@ -816,7 +871,7 @@ void dm_actions_pump(void) {
                 while (l < 32 && sscanf(c, "%2x", &v) == 1 && c[0] != ';' && c[1] != ';' && c[1]) { q[n].pk[l++] = (uint8_t)v; c += 2; } q[n].len = l; n++; e = strchr(c, ';'); if (e) e++; } }
         uint64_t f = dm_guest_frame(); for (int i = 0; pl && i < n; i++) if (q[i].at && f >= q[i].at) { q[i].at = 0; ((void (*)(const uint8_t *, int))(b + 0x2ceab0))(q[i].pk, q[i].len); LOG("测试 DM_TEST_C2S：帧 %llu 发包 %02x（长 %d）", (unsigned long long)f, q[i].pk[0], q[i].len); } }
     { void dm_freetp_client_step(uint8_t *, uint64_t); DM_PROF(0, "a.freetp_client", dm_freetp_client_step(b, pl)); }   // 免费回城：客户端玩家挂回城技能、读 ZR 那格空不空 | Free town portal: attach the town portal skill to the client player and read whether the ZR slot is empty
-    dm_sync_ui_pump(root); dm_custom_ui_pump(root); DM_PROF(0, "a.auto_pot", auto_pot_pump(b, pl)); DM_PROF(0, "a.swapskill", swapskill_pump(b, pl)); { void dm_kills_ui_pump(void); DM_PROF(0, "a.kills_ui", dm_kills_ui_pump()); } { void dm_rift_ui_pump(void); DM_PROF(0, "a.rift_ui", dm_rift_ui_pump()); } { void dm_vault_ui_pump(void); DM_PROF(0, "a.vault_ui", dm_vault_ui_pump()); }
+    dm_sync_ui_pump(root);dm_growth_ui_pump(root); dm_custom_ui_pump(root); DM_PROF(0, "a.auto_pot", auto_pot_pump(b, pl)); DM_PROF(0, "a.swapskill", swapskill_pump(b, pl)); { void dm_kills_ui_pump(void); DM_PROF(0, "a.kills_ui", dm_kills_ui_pump()); } { void dm_rift_ui_pump(void); DM_PROF(0, "a.rift_ui", dm_rift_ui_pump()); } { void dm_vault_ui_pump(void); DM_PROF(0, "a.vault_ui", dm_vault_ui_pump()); }
     uint32_t use = atomic_exchange(&g_use, 0); int force_merc = use ? atomic_exchange(&g_use_merc, 0) : 0;
     if (use && pl) { uint64_t it = ((uint64_t (*)(uint64_t, uint32_t, uint32_t, uint32_t))(b + 0x45f5f0))((uint64_t)(uintptr_t)(b + 0x2d603a0 + 4 * 0x400), use & 0x7f, use, 4);
         int busy = *(uint32_t *)(pl + 0xc) == 0x11 || ((uint64_t (*)(void))(b + 0x2aa7c0))() != 0, can = it && !busy && (((int (*)(uint64_t, int))(b + 0x3bff70))(it, 3) & 1);

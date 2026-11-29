@@ -1,3 +1,4 @@
+#include "../growth/dm_growth_ui.h"
 // 「自定义」设置：我们自己加的功能的启停开关。接口见 dm_custom.h。
 // 存储：存档提交目录旁的 sw_custom.txt（iOS 上在 Documents 里，升级包不丢），一行一个「键=0/1」；没有这个文件 / 没写的键 = 各键缺省（省电模式关，其余开）；不认识的行（旧版的 drop_filter、ver）读时跳过。
 // 掉落筛选照红叶 mod 一件都不藏，整块拆掉，drop_filter 键与它的 ver=2 迁移一起删了
@@ -171,6 +172,7 @@ static void save(void) {
     LOG("自定义设置：存盘%s", ok ? "" : "【红】失败");
 }
 void dm_custom_on_uimsg(const char *cat, const char *act, const char *arg) {
+    if(cat&&act&&arg&&!strcmp(cat,"PanelManager")&&!strcmp(act,"ClosePanel")&&!strcmp(arg,"DMGrowthGuide")){dm_growth_ui_open();return;}
     if (arg && !strcmp(cat, "PanelManager") && !strcmp(act, "ClosePanel") && !strcmp(arg, "DMCloudSaves")) {
         extern void dm_r2_show(void) __attribute__((weak)); if (dm_r2_show) dm_r2_show(); return;
     }
@@ -220,7 +222,7 @@ static void radio_pump(uint64_t sp, int i, const char *const *box, const char *c
     for (int k = 0; k < n; k++) if (TOGGLED(bx[k]) != (k == to)) set_toggle(bx[k], k == to);
 }
 void dm_custom_ui_pump(unsigned long long root) {
-    if (!root || !main_base() || dm_sync_ui_active()) return;
+    if (!root || !main_base() || dm_sync_ui_active() || dm_growth_ui_active()) return;
     static dm_wref seen[NK];   // 每行最近见到的勾选框（带界面代号：重建后取到 0 = 页刚出现） | Most recently seen checkbox of each row (with UI generation: 0 after a rebuild = page just appeared)
     uint64_t sp = dm_ui_top(root, "VideoOptionsPanel"); if (!sp || !*(uint8_t *)(sp + 0x50)) {   // 「自定义」页 = 借来的视频页（界面根的直接子，与设置页并列）。页不在屏上：没点「应用」的勾选作废（同原版不应用就离开），下次出现重摆 | The 「自定义」(Custom) page = the borrowed video page (a direct child of the UI root, alongside the settings page). Page not on screen: checkbox changes without tapping 「应用」(Apply) are discarded (same as leaving without applying in the original game), and it is laid out again the next time it appears
         int was = 0; for (int i = 0; i < NK; i++) was |= seen[i].w != 0;
@@ -237,19 +239,19 @@ void dm_custom_ui_pump(unsigned long long root) {
     // buttons go to the original as before
     { int dm_padmode_current(void); uint64_t dm_padmode_page_keys(uint64_t); static int sel, scroll_selection; static dm_wref sel_sp; int pad = dm_padmode_current();
       { uint64_t cm = find_w(root, "ConfirmationModal", 1); if (cm && *(uint8_t *)(cm + 0x50)) pad = 0; }   // 原版「设定已更改，应用 / 放弃」确认框开着：键全还给它（实测：不让的话 A 落在我们这一行上、点不到「应用」） | The original "Settings changed, Apply / Discard" confirmation box is open: hand all keys back to it (measured: otherwise A lands on our row and "Apply" cannot be reached)
-      if (dm_wref_get(&sel_sp) != sp) { dm_wref_set(&sel_sp, sp); sel = -1; scroll_selection = 1; }
+      if (dm_wref_get(&sel_sp) != sp) { dm_wref_set(&sel_sp, sp); sel = -2; scroll_selection = 1; }
       uint64_t dm = find_w(sp, "TouchCustomSel", 0), tw = 0, cw = 0; char nm[64];
       if (pad) { uint64_t ev = dm_padmode_page_keys(DM_BTN_UP | DM_BTN_DOWN | DM_BTN_A);
           if (ev) scroll_selection = 1;   // 仅跟随本次按键导航，不拉回之后的鼠标/触摸滚动 | Follow this navigation only; leave subsequent pointer scrolling alone.
           int d = (ev & DM_BTN_DOWN) ? 1 : (ev & DM_BTN_UP) ? -1 : 0;
-          for (int i = sel + d; d && i >= -1 && i < NK; i += d) {
-              if (i == -1) { if (find_w(sp, "DMCloudSaves", 0)) { sel = i; break; } continue; }
+          for (int i = sel + d; d && i >= -2 && i < NK; i += d) {
+              if (i < 0) { if (find_w(sp, i==-2?"DMCloudSaves":"DMGrowthGuide", 0)) { sel = i; break; } continue; }
               snprintf(nm, sizeof nm, "TouchCustom_%s", k_keys[i]);
               if (find_w(sp, i == 0 ? k_lang_box[LANG_N - 1] : nm, 0)) { sel = i; break; }
           }
           if (sel < 0) {
-              cw = tw = find_w(sp, "DMCloudSaves", 0);
-              if ((ev & DM_BTN_A) && cw) { extern void dm_r2_show(void); dm_r2_show(); }
+              cw = tw = find_w(sp, sel==-2?"DMCloudSaves":"DMGrowthGuide", 0);
+              if ((ev & DM_BTN_A) && cw) { extern void dm_r2_show(void); if(sel==-2)dm_r2_show();else dm_growth_ui_open(); }
           } else {
               snprintf(nm, sizeof nm, "TouchCustom_%s", k_keys[sel]);
               cw = find_w(sp, sel == 0 ? k_lang_box[LANG_N - 1] : nm, 0);

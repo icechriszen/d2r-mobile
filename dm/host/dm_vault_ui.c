@@ -29,6 +29,7 @@
 #include "dm_vault_tab.h"
 #include "dm_cursor_item.h"
 #include "dm_i18n.h"
+#include "dm_growth_art.h"
 
 enum { VCOLS = 3, VROWS = 4, VPER = VCOLS * VROWS, VSET_ROWS = 7, VSET_N = 6, VU_UNIQ_Y = 516, VX0 = 156, VW0 = 1372, VT_TIER_Y = 444 };   // VX0 / VW0 / VT_TIER_Y 同 wide_stash.py VX / VW / PT_Y + 2 × PT_PITCH   // 同 wide_stash.py VAULT_* / UNIQ_Y | VX0 / VW0 / VT_TIER_Y same as wide_stash.py VX / VW / PT_Y + 2 × PT_PITCH   // same as wide_stash.py VAULT_* / UNIQ_Y
 enum { ST_NONE, ST_SEEN, ST_STORED };
@@ -476,4 +477,33 @@ void dm_vault_ui_pump(void) {
     { struct { const char *s; uint64_t n; } key = { "dmVaultPage", 11 };   /* 我们表里的页码串（中英与原版 SharedStashPage 同字；西语原版「Página %u/%u」放不进 280 宽的页码框，用「Pág.」） | Page-number string from our table (Chinese and English match the original SharedStashPage text; the original Spanish "Página %u/%u" doesn't fit the 280-wide page box, so use "Pág.") */ uint64_t fmt = ((uint64_t (*)(void *))(b + 0x7f5630))(&key); char pt[256]; memset(pt, 0, sizeof pt);   // 原版共享页页码的写法「第 n/m 页」（同 dm_cursor.c pages_text）： | The original game's way of writing the shared page number, 「第 n/m 页」(Page n/m) (same as dm_cursor.c pages_text):
       ((void (*)(void *, uint64_t, int64_t, int64_t))(b + 0x399130))(pt, fmt, g_pg_cur, g_pg_tot); vu_text(b, vu_find(vt, "TouchV_Page", 0), pt);
       vu_frame(vu_find(vt, "TouchV_PgL", 0), g_pg_cur > 1 ? 0 : 3); vu_frame(vu_find(vt, "TouchV_PgR", 0), g_pg_cur < g_pg_tot ? 0 : 3); }   // 到头的那一侧箭头换成原版「不可用」那一帧   // 部位名已在下拉里，原先「鞋子与腰带 1 / 2」超出页码框被截成「鞋子与腰…」 | The arrow on the side that has reached the end switches to the original "disabled" frame   // the body location name is already in the dropdown; previously 「鞋子与腰带 1 / 2」(Boots & Belts 1 / 2) overflowed the page number box and was truncated to 「鞋子与腰…」(Boots and Be...)
+}
+
+/* Read-only guide preview. No stored item is withdrawn or modified. */
+int dm_growth_unique_description(const char *key,char *out,size_t cap){
+ uint8_t *b=NULL;for(int i=0;i<g_nmod;i++)if(!strcmp(g_mod[i].name,"main"))b=(uint8_t*)g_mod[i].base;if(!b||!key)return 0;
+ for(int i=0;i<VT_NROW;i++)if(vt_rows[i].kind==1&&!strcmp(vt_rows[i].key,key))return vu_desc(b,&vt_rows[i],out,cap);return 0;
+}
+
+/* 3.3.94012 inventory coloring (main+0x45bd30): the original item palette
+   lookup selects both the color range and the per-sprite overrides from
+   GlobalData/SpriteColoringHelper. Copy its float parameters without rounding
+   through JSON Color bytes or approximating the unique item's hue.
+   Called only on the game thread, like vu_desc. */
+int dm_growth_unique_art(const char *key,const char *image,dm_growth_art *out){
+ uint8_t *b=vu_base();if(!b||!key||!image||!out)return 0;
+ uint8_t ver=*(uint8_t*)(b+0x2127c48);if(ver<1||ver>3)return 0;
+ uint64_t root=*(uint64_t*)(b+0x2f05458),global=root?*(uint64_t*)(root+0xc8):0;
+ uint64_t table=*(uint64_t*)(b+0x2d64a18+ver*16);
+ if(!global||!*(uint64_t*)(global+0x168)||!table||!*(uint64_t*)(table+0x13e8))return 0;
+ const vt_row *entry=NULL;for(int i=0;i<VT_NROW;i++)if(vt_rows[i].kind==1&&!strcmp(vt_rows[i].key,key)){entry=&vt_rows[i];break;}
+ if(!entry||entry->row>=*(uint64_t*)(table+0x13f0))return 0;
+ char path[384];int n=snprintf(path,sizeof path,"data/hd/global/ui/%s",image);if(n<0||(size_t)n>=sizeof path)return 0;
+ gstr_t sprite={path,(uint64_t)n,(sizeof path-1)|(1ull<<63)};
+ preview_t preview=((preview_t(*)(int,int,int,int))(b+0x367890))(1,entry->row,1,1);
+ if(!preview.item){vu_preview_drop(b,&preview);return 0;}
+ _Alignas(16) uint8_t params[0x80]={0};float white[4]={1,1,1,1};memcpy(params,white,sizeof white);
+ ((void(*)(uint64_t,const gstr_t*,void*))(b+0x45bd30))(preview.item,&sprite,params);
+ memcpy(out->tint,params,sizeof out->tint);memcpy(out->range,params+0x30,sizeof out->range);memcpy(out->hsv,params+0x48,sizeof out->hsv);out->advanced=params[0x1d]!=0;
+ vu_preview_drop(b,&preview);return 1;
 }

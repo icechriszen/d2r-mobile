@@ -1,3 +1,4 @@
+#include "../growth/dm_growth_ui.h"
 // Mac 前端：DM_WINDOW=1 时开窗口（CAMetalLayer，供图形后端出图）+ 键盘 → dm_input；客体改在大栈线程上跑，主线程归 AppKit。
 // 不开 DM_WINDOW：客体直接在当前线程跑，行为与无前端时相同（无窗口测试用这个）。
 // 键位（任天堂布局）：WASD 左摇杆、方向键十字键、J=A K=B U=X I=Y、Q=L E=R、Z=ZL C=ZR、F=按左摇杆 G=按右摇杆、回车=+ Tab=−。
@@ -175,10 +176,16 @@ static int key_bit(unsigned short code) {
 static void on_key(NSEvent *e, int down) {
     unsigned short c = e.keyCode;
     int vk=c==53?27:c==36?13:c==49?32:c==48?9:c==126?38:c==125?40:c==123?37:c==124?39:0;
+    if(!(e.modifierFlags&NSEventModifierFlagCommand)&&dm_growth_points_key(c==17?'T':c==37?'L':0,down))return;
     if(dm_sync_ui_active()&&!(e.modifierFlags&NSEventModifierFlagCommand)){
         // 弹层接管后仍清掉旧键状态，避免打开面板那次按键的抬起被吞掉而粘住。
         // Clear the old virtual keys when the modal takes over, so swallowing the opener's key-up cannot leave it held.
         g_btn=0;g_w=g_a=g_s=g_d=g_wheel=0;push();dm_sync_ui_key(vk,down);return;
+    }
+    if(dm_growth_ui_active()&&!(e.modifierFlags&NSEventModifierFlagCommand)){
+        // 弹层接管后仍清掉旧键状态，避免打开面板那次按键的抬起被吞掉而粘住。
+        // Clear the old virtual keys when the modal takes over, so swallowing the opener's key-up cannot leave it held.
+        g_btn=0;g_w=g_a=g_s=g_d=g_wheel=0;push();dm_growth_ui_key(vk,down);return;
     }
     switch (c) { case 13: g_w = down; break; case 0: g_a = down; break; case 1: g_s = down; break; case 2: g_d = down; break; }
     int b = key_bit(c);
@@ -293,6 +300,7 @@ void front_run(void (*guest)(void)) {
             [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel handler:^NSEvent *(NSEvent *e) {
                 if (e.window != win || e.scrollingDeltaY == 0) return e;
                 if(dm_sync_ui_active()){CGFloat d=e.scrollingDeltaY/(e.hasPreciseScrollingDeltas?12.0:1.0);int n=(int)d;if(!n)n=d>0?1:-1;dm_sync_ui_scroll(n);return nil;}
+                if(dm_growth_ui_active()){CGFloat d=e.scrollingDeltaY/(e.hasPreciseScrollingDeltas?12.0:1.0);int n=(int)d;if(!n)n=d>0?1:-1;dm_growth_ui_scroll(n);return nil;}
                 static int gen; int my = ++gen; g_wheel = e.scrollingDeltaY > 0 ? 1 : -1; push();
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (my == gen) { g_wheel = 0; push(); } });
                 return nil;

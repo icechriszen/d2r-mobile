@@ -1,6 +1,7 @@
 /* A separate process per simulated app launch exercises the real disk journal. */
 #include "../dm_sync.h"
 #include "../dm_sync_ui.h"
+#include "../../growth/dm_growth_store.h"
 const char *dm_ui(const char *key){return key;}
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,30 @@ static cJSON *ui_view(void){
     cJSON_AddNumberToObject(o,"page",v->page);cJSON_AddNumberToObject(o,"selection",v->selection);
     cJSON_AddStringToObject(o,"left",v->left);cJSON_AddStringToObject(o,"right",v->right);cJSON_AddStringToObject(o,"status",v->status);
     for(int i=0;i<v->count;i++){cJSON *b=cJSON_CreateObject();cJSON_AddStringToObject(b,"action",v->buttons[i].action);cJSON_AddStringToObject(b,"label",v->buttons[i].label);cJSON_AddBoolToObject(b,"enabled",v->buttons[i].enabled);cJSON_AddItemToArray(a,b);}return o;
+}
+static cJSON *growth_script,*growth_result;
+static int growth_request(void *ctx,const char *method,const char *route,const cJSON *body,cJSON **out){dm_r2_aux_request request=*(dm_r2_aux_request*)ctx;int code;*out=request(method,route,body,&code);return code;}
+static void growth_job(dm_r2_aux_request request,void *context,const char *account){
+    const char *save=context;char root[2048];snprintf(root,sizeof root,"%s.growth/%s",save,account);
+    cJSON *initial=gg_document_new("hero",1,3,0);gg_store *store=gg_store_open(root,initial);cJSON_Delete(initial);if(!store)return;
+    growth_result=cJSON_CreateArray();
+    for(const cJSON *a=growth_script->child;a;a=a->next){
+        const cJSON *action=cJSON_GetObjectItemCaseSensitive(a,"action");const char *name=cJSON_IsString(action)?action->valuestring:"";int rc=0;
+        cJSON *v=gg_store_view(store),*doc=cJSON_Duplicate(cJSON_GetObjectItemCaseSensitive(v,"document"),1);
+        uint64_t gen=(uint64_t)cJSON_GetObjectItemCaseSensitive(v,"generation")->valuedouble;
+        if(!strcmp(name,"edit")){
+            const cJSON *changes=cJSON_GetObjectItemCaseSensitive(a,"changes");for(const cJSON *c=changes?changes->child:NULL;c;c=c->next){cJSON_DeleteItemFromObjectCaseSensitive(doc,c->string);cJSON_AddItemToObject(doc,c->string,cJSON_Duplicate(c,1));}
+            rc=gg_store_edit(store,doc,gen);
+        }else if(!strcmp(name,"sync"))rc=gg_store_sync(store,growth_request,&request);
+        else if(!strcmp(name,"resolve")){
+            const cJSON *cloud=cJSON_GetObjectItemCaseSensitive(a,"cloud"),*head=cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(v,"remote"),"id");
+            if(cJSON_IsTrue(cloud)){cJSON_Delete(doc);doc=cJSON_Duplicate(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(v,"remote"),"document"),1);}
+            const cJSON *override=cJSON_GetObjectItemCaseSensitive(a,"head");if(cJSON_IsString(override))head=override;
+            rc=gg_store_resolve(store,doc,gen,cJSON_IsString(head)?head->valuestring:"");
+        }
+        cJSON_Delete(doc);cJSON_Delete(v);v=gg_store_view(store);cJSON_AddNumberToObject(v,"result",rc);cJSON_AddItemToArray(growth_result,v);
+    }
+    gg_store_close(store);
 }
 int main(int argc,char **argv){
     if(argc<3)return 64;
@@ -37,6 +62,10 @@ int main(int argc,char **argv){
     }
     if(!dm_r2_boot())return 4;
     if(!dm_r2_wait(90))return 5;
+    if(argc>4&&!strcmp(argv[3],"growth")){
+        growth_script=cJSON_Parse(argv[4]);if(!cJSON_IsArray(growth_script)||!dm_r2_aux_submit(growth_job,argv[2])||!dm_r2_wait(90)||!growth_result)return 8;
+        char *text=cJSON_PrintUnformatted(growth_result);puts(text);free(text);cJSON_Delete(growth_script);cJSON_Delete(growth_result);return 0;
+    }
     if(argc>4&&!strcmp(argv[3],"ui")){
         char *script=strdup(argv[4]),*next=NULL;cJSON *views=cJSON_CreateArray();
         for(char *step=strtok_r(script,",",&next);step;step=strtok_r(NULL,",",&next)){

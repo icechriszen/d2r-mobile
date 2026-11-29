@@ -1,3 +1,4 @@
+import { goalsRequest } from './goals';
 import { unzipSync } from 'fflate';
 
 export interface Env { SAVES: R2Bucket; DEVICES: string }
@@ -249,6 +250,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
       fail(400, 'https_required');
     const device = await authenticate(req, env);
     const path = new URL(req.url).pathname;
+    if (path.startsWith('/v1/goals/')) { const result = await goalsRequest(req, env, device); if (result) return result; }
     if (req.method === 'GET' && path === '/v1/status') {
       const { value } = await readIndex(env);
       return response({ protocol: 1, format: 1, game: '3.3.94012', head: value.head, conflicts: value.conflicts });

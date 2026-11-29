@@ -1236,8 +1236,8 @@ _LANG_OPT_H = 90     # 70 高控件 + 20 行间距 | 70-high controls plus a 20-
 _LANG_TOP = 8        # 第一条选项距行顶 | first option line's offset from the row top
 _CUSTOM_LANG_H = _LANG_TOP + 2 * _LANG_OPT_H + 80
 _CUSTOM_ROW_H = [(0 if k in _CUSTOM_HIDDEN else _CUSTOM_LANG_H if k == 'lang' else 3 * _CUSTOM_LINE_H if k in ('cam', 'bright', 'scale3d') else _CUSTOM_Q3D_H if k in ('voice', 'q3d', 'touch_swap_above') else _CUSTOM_LINE_H) for k, _ in _CUSTOM_ALL] + [_CUSTOM_LINE_H] * _CUSTOM_TEST_ROWS
-_CUSTOM_Y = [_CUSTOM_TITLE_H + _CUSTOM_LINE_H + sum(_CUSTOM_ROW_H[:i]) for i in range(len(_CUSTOM_ROW_H))]
-_CUSTOM_H = _CUSTOM_TITLE_H + _CUSTOM_LINE_H + sum(_CUSTOM_ROW_H)
+_CUSTOM_Y = [_CUSTOM_TITLE_H + 2 * _CUSTOM_LINE_H + sum(_CUSTOM_ROW_H[:i]) for i in range(len(_CUSTOM_ROW_H))]
+_CUSTOM_H = _CUSTOM_TITLE_H + 2 * _CUSTOM_LINE_H + sum(_CUSTOM_ROW_H)
 def _custom_toggle_row(i, key, label):
     y, h = _CUSTOM_Y[i], _CUSTOM_LINE_H
     return ('        { "type": "TextBoxWidget", "name": "TouchCustom_%s_Text", "fields": { "rect": { "x": 0, "y": %d, "width": 1000, "height": %d }, "text": "%s", "style": "$StyleSettingsText", "style/options/newlineHandling": "standard" } },\n'
@@ -1335,6 +1335,7 @@ def _custom_page(text):
            + '            { "type": "Widget", "name": "TouchCustomRows", "fields": { "rect": { "x": 0, "y": 0, "width": 1500, "height": %d } }, "children": [\n' % _CUSTOM_H
            + json.dumps(_rf_btn('DMCloudSaves', 350, _CUSTOM_TITLE_H + 20, 'FrontEnd/HD/Final/FrontEnd_ButtonLarge', _RF_BTN, 0.75, '@dmCloudSaves')) + ',\n'
            + json.dumps(_cloud_entry_status()) + ',\n'
+           + json.dumps(_rf_btn('DMGrowthGuide', 350, _CUSTOM_TITLE_H + _CUSTOM_LINE_H + 20, 'FrontEnd/HD/Final/FrontEnd_ButtonLarge', _RF_BTN, 0.75, '@dmGrowthTitle')) + ',\n'
            + _custom_lang_row() + ''.join((_custom_q3d_row(i, k) if k in ('voice', 'q3d', 'touch_swap_above', 'cam', 'bright', 'scale3d') else _custom_toggle_row(i, k, l)) for i, (k, l) in enumerate(_CUSTOM_ALL) if i and k not in _CUSTOM_HIDDEN) + _CUSTOM_LANG_HINT
            + ''.join('        { "type": "TextBoxWidget", "name": "TouchCustomTest%d_Text", "fields": { "rect": { "x": 0, "y": %d, "width": 1000, "height": %d }, "text": "@KeyBindingTypeCustom", "style": "$StyleSettingsText" } },\n'
                      % (n, _CUSTOM_Y[len(_CUSTOM_ALL) + n], _CUSTOM_LINE_H) for n in range(_CUSTOM_TEST_ROWS)) +
@@ -1347,9 +1348,10 @@ def _custom_page(text):
     # 云存档是自定义页内的独立模态子树，不借用其他功能的面板。
     # Cloud saves are an independent modal subtree inside Custom, without borrowing another feature's panel.
     from cloud_layout import panel as cloud_panel
+    from growth_layout import panel as growth_panel
     end = out.rfind('    ]\n}\n')
-    out = out[:end] + json.dumps(cloud_panel(), ensure_ascii=False) + ',\n' + out[end:]
-    return out, len(_CUSTOM_ALL) + 2
+    out = out[:end] + json.dumps(cloud_panel(), ensure_ascii=False) + ',\n' + json.dumps(growth_panel(), ensure_ascii=False) + ',\n' + out[end:]
+    return out, len(_CUSTOM_ALL) + 3
 PRESENT['controller/console/videooptionspanelhd.json'] = _custom_page
 # 手柄版选项页：原版页签条不动，只把第一项「视频」换成「自定义」——它打开的视频页就是上面那份自定义页（两种模式同一份内容）
 # Controller options page: the original tab bar is untouched, only the first item "Video" is replaced by "Custom"; the video page it opens is the Custom

@@ -31,6 +31,8 @@ class AssetContract(unittest.TestCase):
             # 技能钮的银色剪影 sil_*（gen_hud_v4.py 出）也是 HUD 必备件 | The skill buttons' silver silhouettes sil_* (from gen_hud_v4.py) are required HUD files too
             for name in ['base_full.png', 'lvl_0.png', 'lvl_1.png', 'lvl_d0.png', 'lvl_d1.png', 'slot.png', 'glyph.png'] + [f'diff_{i}.png' for i in range(1, 9)] + [f'sil_dm_native_skill_{i}.png' for i in range(9)]:
                 (hud / name).write_bytes(b'synthetic-hud')
+            for code in "hp1 hp2 hp3 hp4 hp5 mp1 mp2 mp3 mp4 mp5 vps yps wms rvs rvl tsc isc hpo mpo hpf mpf".split():
+                (hud / f'belt_{code}.png').write_bytes(b'synthetic-belt')
             ui = {key: {'glyphs': {'0': {'file': 'glyph.png'}}} for key in ('lv', 'badge', 'vital')}
             for group in ui.values():
                 group['glyphs'][' '] = {'file': None, 'adv': 7}
@@ -42,11 +44,17 @@ class AssetContract(unittest.TestCase):
                 stage.stage(native, hud, overlay)
             self.assertFalse((overlay / 'touchart').exists())
             (hud / 'glyph.png').write_bytes(b'synthetic-hud')
+            (hud / 'belt_hp1.png').unlink()
+            with self.assertRaisesRegex(ValueError, 'belt_hp1.png'):
+                stage.stage(native, hud, overlay)
+            (hud / 'belt_hp1.png').write_bytes(b'synthetic-belt')
             stage.stage(native, hud, overlay)
             fingerprint = stage.overlay_contract.source_fingerprint(Path(__file__).resolve().parents[3])
             entries = stage.overlay_contract.verify_manifest(overlay, fingerprint)
             self.assertIn('touchart/dm_native_skill_8.png', entries)
             self.assertIn('hud_v4_ui/glyph.png', entries)
+            self.assertIn('hud_v4_ui/belt_hp1.png', entries)
+            self.assertIn('hud_v4_ui/belt_rvl.png', entries)
             self.assertIn('hud_v4_ui/sil_dm_native_skill_8.png', entries)
             # 技能钮底座取自仓库（ControlArt/dm_mobile_socket.png），同样进 manifest | The skill-button socket comes from the repository (ControlArt/dm_mobile_socket.png) and is in the manifest too
             self.assertIn('touchart/dm_mobile_socket.png', entries)

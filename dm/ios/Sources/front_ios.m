@@ -45,6 +45,17 @@ __attribute__((weak)) uint64_t dm_tg_portal_mask(const dm_tg_snapshot *s,uint64_
 }
 
 static CAMetalLayer *g_layer;
+#if DM_XREAL_GAME
+#import "dm_external_display.h"
+#include "../../host/dm_display.h"
+#import "dm_xr_pad.h"
+#include "dm_xr_stash.h"
+extern uint64_t dm_xr_present_ns(void);
+static __weak UIView *xrLaunchSink;
+static BOOL xrWaiting;
+void dm_xr_prepare_launch(void) { xrWaiting = YES; xrLaunchSink = nil; }
+static _Atomic unsigned xrPanel;
+#endif
 
 // 仅诊断；复用 HLE 的宿主单调时钟 now_ns()，不使用可冻结的 guest_now_ns()。
 // Diagnostics only; reuses HLE's host monotonic clock now_ns(), not the freezable guest_now_ns().
@@ -124,6 +135,17 @@ static void restart_cover_hook(int on) { dispatch_async(dispatch_get_main_queue(
 - (void)touchesCancelled:(NSSet<UITouch *> *)t withEvent:(UIEvent *)e {}
 @end
 @implementation DmMetalView {
+#if DM_XREAL_GAME
+    DmExternalVitals *_xrVitals;
+    BOOL _xrGame, _xrSuspended;
+    __weak UIView *_xrHost, *_xrFailed, *_xrAvailable;
+    DmXRPad *_xrPad;
+    UIView *_xrCursor;
+    DmXRStash _xrStash;
+    double _xrStart, _xrSampleAt, _xrInputAt;
+    BOOL _xrMetrics;
+    unsigned _xrPanel;
+#endif
     UITouch *_slot[16];   // 强引用（真机 SIGSEGV：原先不保留，某条路径没清槽时手指对象已释放，下次 pushFrom 读它就崩）。所有结束 / 取消路径都要清槽 | Strong references (real-device SIGSEGV: previously not retained, so when some path failed to clear the slot the finger object was already released and the next pushFrom crashed reading it). All end / cancel paths must clear the slot
     dm_tc_state _controls;
     DmTouchOverlay *_overlay;
@@ -175,7 +197,12 @@ static void restart_cover_hook(int on) { dispatch_async(dispatch_get_main_queue(
     if (safeChanged || tallChanged || _controls.layout.width!=self.bounds.size.width || _controls.layout.height!=self.bounds.size.height) {
         [self cancelControlsFrom:"layout"]; dm_tc_resize(&_controls,self.bounds.size.width,self.bounds.size.height);
     }
-    _overlay.frame=self.bounds; _info.frame=self.bounds; [_overlay setNeedsDisplay]; if(!_rsCover.hidden && self.window) _rsCover.frame=self.window.bounds;
+#if DM_XREAL_GAME
+    if (_xrGame) [self xrLayout];
+    else
+#endif
+    { _info.frame=self.bounds; }
+    _overlay.frame=self.bounds; [_overlay setNeedsDisplay]; if(!_rsCover.hidden && self.window) _rsCover.frame=self.window.bounds;
 }
 - (void)restartCover:(int)mode {   // 挂在窗口最上层、整窗大小：盖住游戏视图之外的留边与别的兄弟视图，触点全落在它身上被吞掉。2 = 透明（读取画面露出来） | Attached at the top of the window at full window size: covers the margins outside the game view and other sibling views, and all touch points land on it and are swallowed. 2 = transparent (the loading screen shows through)
     UIView *host=self.window ?: self; if(mode){ if(_rsCover.superview!=host) [host addSubview:_rsCover]; _rsCover.frame=host.bounds; [host bringSubviewToFront:_rsCover]; }
@@ -492,6 +519,266 @@ static void restart_cover_hook(int on) { dispatch_async(dispatch_get_main_queue(
     [CATransaction commit];
     { static int ln=-1, lc; if(n!=ln && lc<40) { ln=n; lc++; LOG("画面外怪物指针：%d 个", n); } }
 }
+#if DM_XREAL_GAME
+// One independent sublayer, never a UIView's backing layer. The renderer and
+// its display link retain the same CAMetalLayer across all scene transitions.
+- (void)xrLayout {
+    if (!_xrGame || !g_layer || !self.bounds.size.height) return;
+    UIView *host = _xrHost ?: self;
+    CGRect f = host.bounds;
+    if (_xrHost) {
+        // Phone points are rounded down (e.g. 714 instead of 714.67). Fit using the game pixels.
+        extern uint64_t front_game_res(int);
+        uint64_t dims = front_game_res(1);
+        CGFloat gw = (uint32_t)dims, gh = dims>>32;
+        if (!gw || !gh) return;
+        CGFloat ratio = MIN(f.size.width/gw,f.size.height/gh);
+        CGSize size = CGSizeMake(gw*ratio,gh*ratio);
+        f = CGRectMake((f.size.width-size.width)/2,(f.size.height-size.height)/2,size.width,size.height);
+    }
+    if (CGRectIsEmpty(f)) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (g_layer.superlayer != host.layer) {
+        [g_layer removeFromSuperlayer];
+        [host.layer insertSublayer:g_layer atIndex:0];
+    }
+    g_layer.frame = f;
+    CGFloat k = host.window.windowScene.screen.scale ?: self.contentScaleFactor;
+    CGSize pixels = CGSizeMake(round(f.size.width*k),round(f.size.height*k));
+    if (!CGSizeEqualToSize(g_layer.drawableSize,pixels)) g_layer.drawableSize = pixels;
+    if (_info.superview != host) {
+        [_info removeFromSuperview];
+        if (host == self) [self insertSubview:_info aboveSubview:_overlay];
+        else [host addSubview:_info];
+    }
+    _info.bounds = self.bounds;
+    _info.center = CGPointMake(CGRectGetMidX(f),CGRectGetMidY(f));
+    _info.transform = CGAffineTransformMakeScale(f.size.width/self.bounds.size.width,f.size.height/self.bounds.size.height);
+    if (_xrHost) {
+        if (_xrVitals.superview != host) [host addSubview:_xrVitals];
+        _xrVitals.frame=f;
+        if (_xrCursor.superview != host) [host addSubview:_xrCursor];
+        DmDisplayPoint p = _xrPad.cursor;
+        _xrCursor.center = CGPointMake(f.origin.x+p.x*f.size.width,f.origin.y+p.y*f.size.height);
+    } else { [_xrCursor removeFromSuperview]; [_xrVitals removeFromSuperview]; }
+    [CATransaction commit];
+}
+- (void)xrEvent:(int)phase cursor:(DmDisplayPoint)p {
+    if (!_xrHost || _xrPad.hidden || _padMode || _xrPanel != atomic_load(&xrPanel)) return;
+    if (_xrMetrics && phase == 2) _xrInputAt = CACurrentMediaTime();
+    BOOL itemPanel = !_feMode && (dm_ui_panel_state() & (DM_PS_BANK | DM_PS_CUBE | DM_PS_VENDOR));
+    if (phase == 3) {
+        xr_stash_cancel(&_xrStash);
+        dm_ui_touch(3,0,0);
+        return;
+    }
+    if (phase == 5) {
+        if (_xrStash.state != XR_IDLE || _xrStash.down) xr_stash_cancel(&_xrStash);
+        else dm_ui_key_pulse(DM_BTN_B,4);
+        return;
+    }
+    if (phase == 1 || phase == 4) {
+        CGRect f = g_layer.frame;
+        _xrCursor.center = CGPointMake(f.origin.x+p.x*f.size.width,f.origin.y+p.y*f.size.height);
+    }
+    if (itemPanel && !dm_ui_targeting()) {
+        if (xr_stash_input(&_xrStash,phase,p.x,p.y,CACurrentMediaTime()) == XR_QUERY_ITEM)
+            _xrStash.query = dm_ui_item_query(_xrStash.sourceX,_xrStash.sourceY);
+    } else if (phase <= 3) {
+        if (phase == 2 && !_feMode && !itemPanel) dm_ui_display_tap_at(p.x,p.y);
+        else dm_ui_touch(phase,p.x,p.y);
+    }
+}
+- (void)xrTick:(double)now {
+    if (!_xrGame) return;
+    dm_display_settings p=dm_display_read();
+    if (p.mode==DM_DISPLAY_LOCAL) _xrFailed=nil;
+    UIView *wanted=(!_xrSuspended && p.mode!=DM_DISPLAY_LOCAL && _xrAvailable!=_xrFailed) ? _xrAvailable : nil;
+    if (_xrHost!=wanted) [self xrRoute:wanted];
+    if (_xrMetrics) {
+        double tick = CACurrentMediaTime();
+        if (_xrInputAt) {
+            double delta = dm_xr_present_ns()/1e9 - _xrInputAt;
+            if (delta > 0) {
+                LOG("[xr3] releaseToObservedPresentMs=%.2f",delta*1000);
+                _xrInputAt = 0;
+            }
+        }
+        if (tick >= _xrSampleAt) {
+            _xrSampleAt = tick + 10;
+            UIDevice *d = UIDevice.currentDevice;
+            dm_hud_info h = _overlay.hud;
+            LOG("[xr3] t=%.2f ext=%d thermal=%ld battery=%.1f power=%ld area=%d belt=%06x,%06x,%06x,%06x",
+                tick,!!_xrHost,(long)NSProcessInfo.processInfo.thermalState,d.batteryLevel*100,(long)d.batteryState,
+                h.area,h.belt_code[0],h.belt_code[1],h.belt_code[2],h.belt_code[3]);
+        }
+    }
+    if (_xrHost && _xrStart) {
+        if (dm_xr_present_ns() > (uint64_t)(_xrStart * 1e9)) {
+            LOG("[xreal] presented on output %.0fx%.0f",g_layer.drawableSize.width,g_layer.drawableSize.height);
+            _xrStart = 0;
+        } else if (now - _xrStart > 8) {
+            LOG("[xreal] no external frame, reverting");
+            _xrFailed = _xrHost;
+            [self xrRoute:nil];
+        }
+    }
+    unsigned panel = atomic_load(&xrPanel);
+    BOOL active=_xrHost!=nil && !_xrStart;
+    dm_display_update(_xrAvailable!=nil,active);
+    CGFloat alpha=active ? p.light/100.0 : 1;
+    if (_overlay.alpha!=alpha) _overlay.alpha=_xrPad.alpha=alpha;
+    if (active) [_xrVitals refreshFrom:_overlay]; else _xrVitals.hidden=YES;
+    BOOL nav = _xrHost && (_feMode || _navigation) && !_padMode && !_xrStart;
+    if (_xrPad.hidden == nav || panel != _xrPanel) {
+        if (!_xrPad.hidden && !nav && _xrStash.state != XR_IDLE) xr_stash_cancel(&_xrStash);
+        [_xrPad invalidateGesture];
+        if (!_xrPad.hidden) dm_ui_touch(3,0,0);
+        if (!(dm_ui_panel_state() & (DM_PS_BANK | DM_PS_CUBE | DM_PS_VENDOR)) || _feMode) _xrStash = (DmXRStash){0};
+        _xrPad.hidden = !nav;
+        _xrCursor.hidden = !nav;
+        if (nav) [self xrLayout];
+        _xrPanel = panel;
+    }
+    if (nav) {
+        [_xrPad holdAt:now];
+        _tipUntil = -1;
+    }
+    if (_xrStash.state == XR_IDLE) return;
+    if (_feMode || !_navigation || !(dm_ui_panel_state() & (DM_PS_BANK | DM_PS_CUBE | DM_PS_VENDOR))) {
+        _xrStash = (DmXRStash){0};
+        return;
+    }
+    int result = (_xrStash.state == XR_BUY_DROP || _xrStash.state == XR_CLASSIFY || _xrStash.state == XR_DROP)
+        ? dm_ui_item_result(_xrStash.query) : -1;
+    BOOL busy = _controls.pulse_button || dm_tc_pulse_pending(&_controls) || dm_cursor_pending();
+    BOOL placing = _xrStash.state == XR_DROP;
+    DmXROp op = xr_stash_step(&_xrStash,now,_controls.holding,busy,result);
+    float x = _xrStash.sourceX, y = _xrStash.sourceY;
+    if (op == XR_QUERY_DROP) {
+        _controls.pointer_valid = 0;
+        _xrStash.query = dm_ui_drop_query(_xrStash.x,_xrStash.y,_xrStash.y);
+    } else if (op == XR_TAB) {
+        dm_ui_tab_go();
+    } else if (op == XR_BUY) {
+        if ((dm_ui_panel_state() & DM_PS_VENDOR) && dm_ui_drop_bag()) dm_ui_shop_buy_at(x,y);
+    } else if (op == XR_SELL) {
+        if (dm_ui_panel_state() & DM_PS_VENDOR) dm_shop_sell_cursor();
+        _xrStash.state = XR_RETURN;
+    } else if (op == XR_PRESS || op == XR_RESTORE) {
+        if (op == XR_RESTORE) dm_ui_origin_point(&x,&y);
+        if (placing && op == XR_PRESS && !dm_ui_drop_point(&x,&y)) {
+            x = _xrStash.sourceX; y = _xrStash.sourceY;
+        }
+        dm_tc_pointer_press(&_controls,x*self.bounds.size.width,y*self.bounds.size.height,DM_BTN_A);
+        LOG("[xreal] stash %s %.4f %.4f",op == XR_RESTORE ? "restore" : placing ? "place" : "pick",x,y);
+    } else if (op == XR_CLICK) {
+        dm_ui_touch(0,x,y); dm_ui_touch(2,x,y);
+    } else if (!busy && _xrStash.state == XR_CARRY) {
+        _controls.pointer_valid = 0;
+    }
+}
+- (void)xrRoute:(UIView *)output {
+    if (!_xrGame || (output && (output == _xrFailed || CGRectIsEmpty(output.bounds)))) return;
+    if (output != _xrHost) {
+        [_xrPad invalidateGesture];
+        xr_stash_cancel(&_xrStash);
+        dm_ui_touch(3,0,0); _uiFinger = nil; _uiFeDrag = NO;
+        [self cancelControlsFrom:"display"];
+        _xrHost = output;
+        _xrInputAt = 0;
+        _overlay.detachedGame = output != nil;
+        [_overlay setNeedsDisplay];
+        _xrStart = output ? CACurrentMediaTime() : 0;
+        _xrCursor.backgroundColor = [UIColor colorWithWhite:0 alpha:.25];
+        _xrPad.hidden = _xrCursor.hidden = YES;
+        LOG("[xreal] route %s %.0fx%.0f",output ? "external" : "local",output.bounds.size.width,output.bounds.size.height);
+        [self setNeedsLayout];
+    }
+    [self xrLayout];
+}
+- (void)xrConnect:(UIView *)host {
+    if (_xrAvailable != host) {
+        if (_xrAvailable) dm_display_update(0,0);
+        _xrFailed = nil;
+        _xrAvailable = host;
+    }
+    dm_display_update(host!=nil,host && _xrHost==host && !_xrStart);
+    if (!_xrSuspended) [self xrRoute:dm_display_read().mode==DM_DISPLAY_LOCAL ? nil : host];
+}
+- (void)xrDisconnect:(UIView *)host {
+    if (_xrAvailable == host) [self xrConnect:nil];
+}
+- (void)xrFocus:(BOOL)active {
+    _xrSuspended = !active;
+    [self xrRoute:active && dm_display_read().mode!=DM_DISPLAY_LOCAL ? _xrAvailable : nil];
+}
+- (void)xrPrepare {
+    _xrGame = YES;
+    _xrVitals=[DmExternalVitals new];
+    _xrVitals.hidden=YES;
+    _xrVitals.opaque=NO;
+    _xrVitals.backgroundColor=UIColor.clearColor;
+    _xrVitals.userInteractionEnabled=NO;
+    _xrVitals.contentMode=UIViewContentModeRedraw;
+    _xrMetrics = getenv("DM_XR_METRICS") && atoi(getenv("DM_XR_METRICS"));
+    if (_xrMetrics) UIDevice.currentDevice.batteryMonitoringEnabled = YES;
+    self.backgroundColor = UIColor.blackColor;
+    _xrPad = [[DmXRPad alloc] initWithFrame:self.bounds];
+    _xrPad.hidden = YES;
+    __weak DmMetalView *weakSelf = self;
+    _xrPad.event = ^(int phase,DmDisplayPoint p) { [weakSelf xrEvent:phase cursor:p]; };
+    [self addSubview:_xrPad];
+    _xrCursor = [[UIView alloc] initWithFrame:CGRectMake(0,0,20,20)];
+    _xrCursor.layer.cornerRadius = 10;
+    _xrCursor.layer.borderColor = UIColor.systemYellowColor.CGColor;
+    _xrCursor.layer.borderWidth = 3;
+    _xrCursor.layer.shadowOpacity = 1;
+    _xrCursor.layer.shadowRadius = 2;
+    _xrCursor.hidden = YES;
+    [self xrLayout];
+}
+#endif
+#if DM_XREAL_GAME
+// Test gestures use the same hit regions, jitter threshold and hold timer.
+- (void)xrScript:(NSArray *)args {
+    NSString *op = args[2];
+    CGPoint p = CGPointMake(args.count>3 ? [args[3] doubleValue]*self.bounds.size.width : 0,
+                            args.count>4 ? [args[4] doubleValue]*self.bounds.size.height : 0);
+    if ([op isEqual:@"down"] || [op isEqual:@"move"] || [op isEqual:@"up"])
+        [_xrPad input:[op isEqual:@"down"] ? 0 : [op isEqual:@"move"] ? 1 : 2 at:p time:CACurrentMediaTime()];
+    if ([op isEqual:@"slide"] && args.count >= 5 && !_xrPad.hidden) {
+        // Compute the pad-distance to a normalized destination, then feed a
+        // physical swipe through the same dead zone and clamping as touch.
+        [_xrPad layoutIfNeeded];
+        CGRect b = _xrPad.subviews.firstObject.frame;
+        CGFloat dx = ([args[3] doubleValue]-_xrPad.cursor.x)*b.size.width;
+        CGFloat dy = ([args[4] doubleValue]-_xrPad.cursor.y)*b.size.height;
+        CGPoint start = CGPointMake(CGRectGetMidX(b)-dx/2,CGRectGetMidY(b)-dy/2);
+        CGPoint end = CGPointMake(start.x+dx,start.y+dy);
+        if (hypot(dx,dy)>6 && CGRectContainsPoint(b,start)) {
+            [_xrPad input:0 at:start time:CACurrentMediaTime()];
+            [_xrPad input:1 at:end time:CACurrentMediaTime()];
+            [_xrPad input:2 at:end time:CACurrentMediaTime()];
+        }
+    }
+    if ([op isEqual:@"drag"] && args.count >= 5 && !_xrPad.hidden) {
+        CGRect b = _xrPad.subviews.firstObject.frame;
+        CGPoint to = CGPointMake(.55*self.bounds.size.width+([args[3] doubleValue]-_xrPad.cursor.x)*b.size.width,
+                                 .5*self.bounds.size.height+([args[4] doubleValue]-_xrPad.cursor.y)*b.size.height);
+        [_xrPad input:1 at:to time:CACurrentMediaTime()];
+        [_xrPad input:2 at:to time:CACurrentMediaTime()];
+    }
+    if ([op isEqual:@"detach"]) [self xrFocus:NO];
+    if ([op isEqual:@"reattach"]) [self xrFocus:YES];
+    LOG("[xreal] %s host=%d presented=%d phone=%s cursor=%.4f,%.4f bank=%d stash=%d held=%d",
+        op.UTF8String,_xrHost != nil,_xrHost && !_xrStart,
+        !_xrHost ? "game" : !_xrPad.hidden ? "trackpad" : "battle",
+        _xrPad.cursor.x,_xrPad.cursor.y,dm_ui_panel_state() & DM_PS_BANK,_xrStash.state,_controls.holding);
+}
+#endif
+
 - (void)tickTouchControls:(double)now {
     [self mapGoalSync];
     [self mapHeadingSync];
@@ -504,6 +791,9 @@ static void restart_cover_hook(int on) { dispatch_async(dispatch_get_main_queue(
             [g[t] impactOccurred]; LOG("掉落震动：前端震第 %d 档", t); } }
     dm_tc_set_tap_box(dm_ui_tap_box()); dm_tc_set_cur_stack(dm_ui_cur_stack_id()); dm_tc_set_hover_unid(dm_ui_hover_unid());
     { dm_hud_info hi; dm_hud_get(&hi); dm_tc_set_holding(&_controls,hi.valid && hi.holding && !dm_ui_targeting()); }   // 鉴定态下游戏的「手上物品」是那张卷轴 / 那本书，但它没在手上：不算拿着 | In identify mode the game's "item in hand" is that scroll / tome, but it is not actually in hand: not counted as holding
+#if DM_XREAL_GAME
+    [self xrTick:now];
+#endif
     if(_itemAsked && _controls.navigation_mode && _controls.pointer_slot>=0) { int ir=dm_ui_item_result(_itemSeq); if(ir>=0) { _itemAsked=NO; _itemKind=ir; dm_tc_pointer_item(&_controls,ir); } }   // 命中答案一出来就告诉手势层（物品区才驱动手柄光标、才算拖放） | Tell the gesture layer as soon as the hit answer arrives (only the item area drives the controller cursor and counts as drag and drop)
     if(_pendEnd) {   // 挂着的抬起：判类与松手落点的答案都回了就结束这根手指；0.25 秒还不回就照旧按没答上处理 | Pending lift: end this finger once both the classification and the release drop-point answers are back; if still not back after 0.25 seconds, handle as no answer as before
         BOOL ready=!(_itemAsked && dm_ui_item_result(_itemSeq)<0) && !(_finalAsked && dm_ui_item_result(_relSeq)<0);
@@ -547,10 +837,23 @@ static void restart_cover_hook(int on) { dispatch_async(dispatch_get_main_queue(
         CGSize z=self.bounds.size; _controls.pointer_valid=1; _controls.pointer_x=0.02f*(float)z.width; _controls.pointer_y=0.5f*(float)z.height; _tipUntil=0; }   // 选中的标识留着：看完说明（框已收）再点同一个仍是加点 | The selected ID is kept: after reading the tooltip (already closed), tapping the same one again still adds a point
     uint64_t tb=_controls.buttons;
     dm_tc_tick(&_controls, now);
-    { int fg=0; for(int i=0;i<DM_TC_MAX_TOUCH;i++) fg|=_controls.finger[i].active; dm_ui_hand_idle(!fg && !_controls.pulse_button && !dm_tc_pulse_pending(&_controls) && !dm_cursor_pending() && !dm_ui_touch_active()); }   // 手上物品守门：触摸空闲才收手上那件 | Held-item guard: the item in hand is put away only when touch is idle
+    { int fg=0; for(int i=0;i<DM_TC_MAX_TOUCH;i++) fg|=_controls.finger[i].active;
+#if DM_XREAL_GAME
+      // Between two Action taps the user is still carrying the item. Leave
+      // the normal idle guard enabled for every other input path.
+      fg |= _xrHost && !_xrPad.hidden && (_xrStash.state == XR_PICK ||
+            _xrStash.state == XR_CARRY || _xrStash.state == XR_DROP);
+#endif
+      dm_ui_hand_idle(!fg && !_controls.pulse_button && !dm_tc_pulse_pending(&_controls) && !dm_cursor_pending() && !dm_ui_touch_active()); }   // 手上物品守门：触摸空闲才收手上那件 | Held-item guard: the item in hand is put away only when touch is idle
     if(_controls.buttons!=tb && !_controls.pulse_button) [self pushFrom:"tick" phase:"none"];   // tick 里键位变了（第二组：主钮的键在 ZL 领先够了那一拍补上） | Key state changed in tick (second set: the main button's key is added on the tick when ZL has led long enough)
     else if(_controls.belt_request && !_controls.pulse_button) [self pushFrom:"tick" phase:"none"];   // 腰带上面几排的单击过了双击窗（dm_tc_tick 里定下的 belt_request）：当拍交宿主，不等下一次触摸 | A single tap on the upper belt rows has passed the double-tap window (belt_request decided in dm_tc_tick): hand it to the host within this tick, without waiting for the next touch
     if(_controls.pulse_button && !_pulseTicking) { [self pushFrom:"tick" phase:"none"]; [self armPulseEnd]; }   // tick 里起的脉冲（面板外点按后「按 B 到面板关掉」的后续几下） | Pulses started in tick (the follow-up presses of "press B until the panel closes" after a tap outside the panel)
+#if DM_XREAL_GAME
+    if (_xrStash.state == XR_CARRY && !_controls.pulse_button && !_xrPad.hidden) {
+        DmDisplayPoint p = _xrPad.cursor;
+        dm_cursor_set_screen(p.x,p.y,1,1);
+    } else
+#endif
     if (_controls.pointer_valid)
         dm_cursor_set_screen(_controls.pointer_x, _controls.pointer_y, self.bounds.size.width, self.bounds.size.height);
     else if (_controls.navigation_mode) dm_cursor_clear();   // 手势层放开了手柄光标（触点不在物品区）：不再推摇杆 | The gesture layer released the controller cursor (touch point not in an item area): stop pushing the stick
@@ -874,6 +1177,11 @@ static void hud_stack_watch(void) {
 // The original game's panel state only decides widget purpose / visibility; MouseMove messages are not mistaken for mouse injection.
 static void touch_ui_message(const char *cat,const char *act,const char *arg) {
     if(!strcmp(cat,"PanelManager")) hud_stack_message(act,arg);
+#if DM_XREAL_GAME
+    if ((!strcmp(cat,"PanelManager") && arg && !dm_ui_panel_resident(arg) &&
+         (!strcmp(act,"OpenPanel") || !strcmp(act,"ClosePanel"))) ||
+        (!strcmp(cat,"DM") && !strcmp(act,"PanelState"))) atomic_fetch_add(&xrPanel,1);
+#endif
     static dm_tc_scene scene; static uint64_t sceneEpoch=1,worldEpoch=1;
     dm_tc_scene before=scene;
     dm_tc_set_panel_state(dm_ui_panel_state());   // 储藏箱开着等状态位：读宿主从游戏面板树发布的值（变化时宿主会发 DM:PanelState 触发到这里） | State bits such as stash open: read the value the host publishes from the game's panel tree (on change the host sends DM:PanelState, which triggers this)
@@ -999,12 +1307,26 @@ UIView *front_ios_view(CGRect frame) {
     g_rate_link = [CADisplayLink displayLinkWithTarget:[DmRateHint new] selector:@selector(tick:)];
     g_rate_link.preferredFrameRateRange = CAFrameRateRangeMake(60, 60, 60);
     [g_rate_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+#if DM_XREAL_GAME
+    BOOL external = !g_full && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
+        dm_external_enabled();
+    if (external) g_layer = [CAMetalLayer layer];
+    else
+#endif
     g_layer = (CAMetalLayer *)v.layer;
     g_layer.device = MTLCreateSystemDefaultDevice();
     g_layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     g_layer.contentsScale = UIScreen.mainScreen.nativeScale;
     g_layer.drawableSize = CGSizeMake(frame.size.width * g_layer.contentsScale, frame.size.height * g_layer.contentsScale);
     // 真全屏一律套容器：窗口会变尺寸（iPhone Duo 展开 / 折叠），容器的布局回调负责跟着换出图尺寸；启动那一刻窗口碰巧是 16:9 也要套（Mac 上的场景初值 667x375）
+#if DM_XREAL_GAME
+    if (external) {
+        [v xrPrepare];
+        if (xrLaunchSink.window) [v xrConnect:xrLaunchSink];
+    }
+    xrLaunchSink = nil;
+    xrWaiting = NO;
+#endif
     if (g_full || !CGRectEqualToRect(full, frame)) { DmLetterboxView *box = [[DmLetterboxView alloc] initWithFrame:full]; box.backgroundColor = UIColor.blackColor; box.game = v; [box addSubview:v];
         if (g_full) {   // 出图层与游戏视图分离：出图层挂在容器上铺满整窗，游戏视图透明、叠在它上面 | The present layer is separated from the game view: the present layer hangs on the container and fills the whole window; the game view is transparent and stacked on top of it
             CAMetalLayer *ml = [CAMetalLayer layer]; ml.device = g_layer.device; ml.pixelFormat = MTLPixelFormatBGRA8Unorm; ml.contentsScale = g_layer.contentsScale; ml.frame = box.bounds;
@@ -1015,6 +1337,17 @@ UIView *front_ios_view(CGRect frame) {
     return test_fold(v);
 }
 
+#if DM_XREAL_GAME
+BOOL dm_xr_game_available(void) { return xrWaiting || (g_touch_view && g_layer && g_layer != g_touch_view.layer && !g_full); }
+void dm_xr_output(UIView *host) {
+    if (xrWaiting) xrLaunchSink=host;
+    else [g_touch_view xrConnect:host];
+}
+void dm_xr_disconnect(UIView *host) {
+    if (xrLaunchSink == host) xrLaunchSink=nil;
+    [g_touch_view xrDisconnect:host];
+}
+#endif
 void *front_metal_layer(void) { return (__bridge void *)g_layer; }
 // 主机档 = 屏幕原生像素（界面文字原生，3D 由游戏自带的渲染比例另缩，见 hle_oe.c scale3d_tick）：
 // iPhone 17 Pro Max → 2868x1320。掌机档仍按原版高度 720 × 屏幕比例（宽取 8 的倍数，1568x720），只在 DM_OPMODE=0 / 脚本切换时用到。
@@ -1029,6 +1362,20 @@ uint64_t front_game_res(int docked) {
         // 测试：DM_TEST_SCREEN=<宽>x<高> 把屏幕当成给定像素的手机屏（Mac 上的 iOS 包模拟 iPhone Duo 外屏 2034x1398，配 DM_TEST_FOLD / DM_TEST_WINDOW_PX）
         const char *ts = getenv("DM_TEST_SCREEN"); unsigned tw = 0, th = 0; int phone = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
         if (ts && sscanf(ts, "%ux%u", &tw, &th) == 2 && tw && th) { b = CGRectMake(0, 0, tw, th); phone = 1; }
+#if DM_XREAL_GAME
+        // Keep this viewport for the entire session. A hot plug must not resize live guest buffers.
+        if (phone && !ts && !getenv("DM_GAME_RES") && dm_display_read().mode!=DM_DISPLAY_LOCAL &&
+            dm_external_enabled()) {
+            CGSize sz = xrLaunchSink.bounds.size;
+            if (sz.height>0 && fabs(sz.width/sz.height-16.0/9)<.01) {
+                unsigned units = (unsigned)MIN(120,round(sz.width*(xrLaunchSink.window.windowScene.screen.scale ?: 1)/16));
+                if (units >= 80) {
+                    b = CGRectMake(0,0,16*units,9*units);
+                    LOG("[xreal] cold viewport %ux%u",16*units,9*units);
+                }
+            }
+        }
+#endif
         aspect = fmax(b.size.width, b.size.height) / fmin(b.size.width, b.size.height);
         const char *e = getenv("DM_GAME_RES"); if (e && sscanf(e, "%ux%u", &fw, &fh) == 2) aspect = (double)fw / fh;
         else { fw = (unsigned)fmax(b.size.width, b.size.height); fh = (unsigned)fmin(b.size.width, b.size.height);
@@ -1157,7 +1504,7 @@ int front_text_input(const char *title, const char *sub, const char *guide, cons
         // (whether an iPad gets here must be checked in the log; see the line 「系统输入框没找到可弹的界面」(system input box found no UI to present on))
         UIViewController *vc = nil, *alt = nil, *any = nil;
         for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
-            if ([s isKindOfClass:UIWindowScene.class]) for (UIWindow *w in ((UIWindowScene *)s).windows) {
+            if ([s isKindOfClass:UIWindowScene.class] && [s.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) for (UIWindow *w in ((UIWindowScene *)s).windows) {
                 if (!w.rootViewController) continue;
                 if (w.isKeyWindow) vc = w.rootViewController;
                 else if (s.activationState == UISceneActivationStateForegroundActive && !alt) alt = w.rootViewController;
@@ -1219,7 +1566,7 @@ void front_save_failed(int err) {
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController *vc = nil;
         for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
-            if ([s isKindOfClass:UIWindowScene.class]) for (UIWindow *w in ((UIWindowScene *)s).windows) if (w.isKeyWindow) vc = w.rootViewController;
+            if ([s isKindOfClass:UIWindowScene.class] && [s.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) for (UIWindow *w in ((UIWindowScene *)s).windows) if (w.isKeyWindow) vc = w.rootViewController;
         while (vc.presentedViewController) vc = vc.presentedViewController;
         if (!vc) { LOG("【红】前端：存档失败提示没有窗口 errno=%d", err); return; }
         UIAlertController *a = [UIAlertController alertControllerWithTitle:SWT("dmSaveNoSpace") message:nil preferredStyle:UIAlertControllerStyleAlert];
@@ -1277,6 +1624,9 @@ static void resign_save(void) {
 // 场景生命周期（main.m 的 SceneDelegate 调）：0 失活 1 进后台 2 回前台 3 激活
 // Scene lifecycle (called by SceneDelegate in main.m): 0 resign active, 1 enter background, 2 return to foreground, 3 become active
 void front_ios_focus_event(int ev) {
+#if DM_XREAL_GAME
+    if (ev == 0 || ev == 3) [g_touch_view xrFocus:ev == 3];
+#endif
     static const char *k[] = {"sceneWillResignActive", "sceneDidEnterBackground", "sceneWillEnterForeground", "sceneDidBecomeActive"};
     { uint64_t guest_ns(void); LOG("前端：%s（客体时钟 %.3f s，声卡回调累计 %llu）", k[ev], guest_ns() / 1e9, (unsigned long long)dm_audio_render_calls()); }   // 两个读数：核对后台那段没算进游戏时间、回来后声卡回调继续涨 | Two readings: to check that the background period was not counted into game time and that audio device callbacks keep increasing after return
     switch (ev) {
@@ -1305,9 +1655,26 @@ void front_ios_focus_event(int ev) {
 void mtl_grab_next_present(void (^cb)(CGImageRef img));
 static void window_shot(NSString *name) {
     UIWindowScene *ws = nil; UIWindow *win = nil;
-    for (UIScene *s in UIApplication.sharedApplication.connectedScenes) if ([s isKindOfClass:UIWindowScene.class]) ws = (UIWindowScene *)s;
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes) if ([s isKindOfClass:UIWindowScene.class] && [s.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) ws = (UIWindowScene *)s;
     for (UIWindow *w in ws.windows) if (w.isKeyWindow) win = w;
     CALayer *gl = (__bridge CALayer *)front_metal_layer();
+#if DM_XREAL_GAME
+    // Capture each window in its own coordinate space. Metal is acquired only
+    // once, from the display currently owning the drawable.
+    if (win && gl && ![gl isEqual:g_touch_view.layer] && gl.superlayer != g_touch_view.layer) {
+        UIView *host = [gl.superlayer.delegate isKindOfClass:UIView.class] ? (UIView *)gl.superlayer.delegate : nil;
+        if (host.window && host.window != win) {
+            UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithBounds:win.bounds];
+            UIImage *phone = [r imageWithActions:^(UIGraphicsImageRendererContext *c) {
+                [win.layer renderInContext:c.CGContext];
+            }];
+            NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0];
+            [UIImagePNGRepresentation(phone) writeToFile:[docs stringByAppendingPathComponent:[@"phone-" stringByAppendingString:name]] atomically:YES];
+            win = host.window;
+            ws = win.windowScene;
+        }
+    }
+#endif
     if (!win || !gl) { LOG("【红】DM_SCREEN_SHOT：没有窗口 / 出图层"); return; }
     static uint64_t seq; uint64_t my = ++seq; __block int got = 0;
     mtl_grab_next_present(^(CGImageRef game) {
@@ -1429,6 +1796,9 @@ static void touch_script_start(void) {
         while(next<steps.count && [steps[next][0] doubleValue]<=now) {
             NSArray *f=steps[next++]; NSString *op=f.count>1?f[1]:@""; aw_on=0;
             if([op isEqualToString:@"shot"]) window_shot(f[2]);
+#if DM_XREAL_GAME
+            else if([op isEqualToString:@"xr"] && f.count >= 3) [g_touch_view xrScript:f];
+#endif
             else if([op isEqualToString:@"burst"] && f.count>=4) { void dm_gfx_burst(int, const char *); dm_gfx_burst([f[2] intValue], [doc stringByAppendingPathComponent:f[3]].UTF8String); LOG("[script] burst %d 帧 → %s", [f[2] intValue], [f[3] UTF8String]); }
             else if([op isEqualToString:@"tshot"]) [g_touch_view captureTouchLayer:[doc stringByAppendingPathComponent:f[2]]];   // 操作层 PNG + 控件/当前技能元数据 JSON | Control layer PNG + JSON metadata of widgets / current skills
             // type <文字>：往弹着的输入对话框里敲字——走 UITextField 的 insertText:（系统键盘上屏走的同一个入口，照样触发输入规则的拦截）；

@@ -84,7 +84,7 @@ static NSURL *build_file(void) {
 static UIViewController *top_vc(void) {   // 同 front_ios.m 系统输入框找宿主的顺序：主窗口 → 前台活跃场景的窗口 → 任一窗口，再顺着已弹出的往上找 | Same order as front_ios.m's system input box uses to find its host: main window → a window of the foreground active scene → any window, then walk up through what is already presented
     UIViewController *vc = nil, *alt = nil, *any = nil;
     for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
-        if ([s isKindOfClass:UIWindowScene.class]) for (UIWindow *w in ((UIWindowScene *)s).windows) {
+        if ([s isKindOfClass:UIWindowScene.class] && [s.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) for (UIWindow *w in ((UIWindowScene *)s).windows) {
             if (!w.rootViewController) continue;
             if (w.isKeyWindow) vc = w.rootViewController;
             else if (s.activationState == UISceneActivationStateForegroundActive && !alt) alt = w.rootViewController;

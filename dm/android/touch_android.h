@@ -26,7 +26,10 @@ void dm_android_touch_step(uint64_t guest_now, uint64_t *buttons, int32_t *lx, i
    Append six icon records (status, atlas, crop, secondary/charge flags, charges) and 18 HUD values (16 bottom-bar values, then the stick deflection x, y
    the thumb is drawn from). */
 enum { DM_ANDROID_TOUCH_GLYPHS = 4 + 23 * 5, DM_ANDROID_TOUCH_HUD = DM_ANDROID_TOUCH_GLYPHS + 6 * 8,
-       DM_ANDROID_TOUCH_DRAW_FLOATS = DM_ANDROID_TOUCH_HUD + 18 };
+       DM_ANDROID_TOUCH_DRAW_FLOATS = DM_ANDROID_TOUCH_HUD + 23 };
+uint64_t dm_android_panel_token(void);
+void dm_android_display_back(uint64_t panel);
+void dm_android_display_pointer(uint64_t panel, int phase, float x, float y);
 void dm_android_touch_layout(float out[DM_ANDROID_TOUCH_DRAW_FLOATS]);
 #ifdef __cplusplus
 }

@@ -1,0 +1,23 @@
+# run.sh generates the restricted base configuration first.
+include:
+  - project_free.yml
+targets:
+  DmIOS:
+    postBuildScripts:
+      - name: Stage local growth catalog for display tests
+        basedOnDependencyAnalysis: false
+        script: |
+          python3 -B "$SRCROOT/tools/stage_xreal_growth.py" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/dm/derived.tsv"
+    entitlements:REPLACE:
+      path: Gen/XrealProbe.entitlements
+      properties: {}
+    info:
+      path: Gen/XrealProbeInfo.plist
+      properties:
+        CFBundleDisplayName: D2R Display Test
+        DmExternalDisplayProbe: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+    settings:
+      DM_DEVICE_FAMILY: "1"
+      GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) DM_XREAL_GAME=1 DM_SYNC_TESTING=1 DM_SYNC_FORCE_ISOLATED=1"

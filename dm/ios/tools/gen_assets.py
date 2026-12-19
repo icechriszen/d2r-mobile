@@ -55,7 +55,8 @@ def ensure(R, overlay_only=False):
     outs = [os.path.join(v4, 'base.png'), os.path.join(v4, 'hud.json'), os.path.join(v4, 'hud_v4_ui', 'ui.json')]
     full_outs = outs + [os.path.join(HERE, '..', 'Sources', 'TouchArt', 'dm_native_skill_0.png'),
                         os.path.join(HERE, '..', 'Sources', 'dm_touch_native_art.c'),
-                        os.path.join(v4, 'hud_v4_ui', 'sil_dm_native_skill_0.png')]
+                        os.path.join(v4, 'hud_v4_ui', 'sil_dm_native_skill_0.png'),
+                        os.path.join(v4, 'hud_v4_ui', 'belt_hp1.png')]
     if not overlay_only: outs = full_outs
     # 两种范围共享目录及锁，模式写进同一 stamp，不能把精简产物当成完整 iOS 产物。完整产物是精简产物的超集，所以精简请求也认新鲜的完整
     # stamp：run.sh 先出完整产物，随后 gen_romfs_overlay.py 的精简请求不再重出（重出会清掉 hud_v4_ui/ 里的技能剪影）。

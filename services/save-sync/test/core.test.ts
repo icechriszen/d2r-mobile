@@ -262,6 +262,14 @@ test('game UI: a stale confirmation never selects a newer cloud version', {skip:
     assert.equal(h.items[0].characters[0].level,6);assert.ok(h.conflicts.some((r:any)=>r.characters[0].level===7));
   }finally{await f.close();}
 });
+test('game UI: header closes one level and ignores drags and stale releases', {skip:!driver},async()=>{
+  const f=await fixture();try{
+    const a=await f.client('a');await a.progress(5);await a.boot();
+    const steps=await a.boot('ui','open,closeUp,closeDown,disconnect,closeUp,closeDown,closeAway,closeDown,closeUp,closeUp,closeDown,closeUp');
+    assert.deepEqual(steps.map((s:{page:number})=>s.page),[1,1,1,5,5,5,5,5,1,1,1,0]);
+    assert.equal(steps[4].selection,0);
+  }finally{await f.close();}
+});
 test('game UI: nested back cancels, defaults to cancel, and preserves settings', {skip:!driver},async()=>{
   const f=await fixture();try{
     const a=await f.client('a');await a.progress(5);await a.boot();

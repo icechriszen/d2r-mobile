@@ -25,6 +25,8 @@ def stage(native_art, hud, overlay):
             raise ValueError(f'missing or unsafe native art: {name}')
     ui = json.loads((hud / 'ui.json').read_text(encoding='utf-8'))
     files = {'ui.json', 'base_full.png', 'lvl_0.png', 'lvl_1.png', 'lvl_d0.png', 'lvl_d1.png', 'slot.png'}
+    files.update("belt_" + code + ".png" for code in
+                 "hp1 hp2 hp3 hp4 hp5 mp1 mp2 mp3 mp4 mp5 vps yps wms rvs rvl tsc isc hpo mpo hpf mpf".split())
     files.update(f'diff_{i}.png' for i in range(1, 9))
     # 技能钮上画的是同帧位的银色剪影（gen_hud_v4.py 出，iOS 同一套），不是原版方形图集
     # The skill buttons draw the silver silhouettes at the same frame positions (from gen_hud_v4.py, as on iOS), not the square original atlases

@@ -1,6 +1,16 @@
 #include <jni.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include "touch_android.h"
 #include "front_android.h"
+#include "../host/dm_display.h"
+
+JNIEXPORT jint JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeDisplayState(JNIEnv *env, jclass cls, jint attached, jboolean presented) {
+    (void)env; (void)cls;
+    if (attached>=0) dm_display_update(attached,presented);
+    dm_display_settings p=dm_display_read();
+    return p.mode | (p.speed<<8) | (p.light<<16);
+}
 
 /* 使用命名JNI入口，与宿主已有JNI_OnLoad兼容。 | Named JNI entry points coexist with the host's JNI_OnLoad. */
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_TouchOverlay_nativeEvent(JNIEnv *env, jclass cls, jint phase, jint slot, jfloat x, jfloat y) {
@@ -35,4 +45,28 @@ JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_TouchOverlay_nativeViewRect(JNIEnv
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_TouchOverlay_nativeView(JNIEnv *env, jclass cls, jfloat x, jfloat y, jfloat width, jfloat height) {
     (void)env; (void)cls;
     dm_android_touch_view(x,y,width,height);
+}
+
+JNIEXPORT jlong JNICALL Java_com_xiaoboluo_d2r_TouchOverlay_panelToken(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return (jlong)dm_android_panel_token();
+}
+
+JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_TouchOverlay_displayBack(JNIEnv *env, jclass cls, jlong panel) {
+    (void)env; (void)cls;
+    dm_android_display_back((uint64_t)panel);
+}
+
+// Same test-only trace as the frame samples. Logcat may evict the first tap during a long run.
+JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_GamePresentation_nativeReleaseSample(
+        JNIEnv *env, jclass cls, jlong micros) {
+    (void)env; (void)cls;
+    const char *trace = getenv("DM_XR_METRICS");
+    if (trace && atoi(trace)) fprintf(stderr, "[xr3] releaseToTextureUs=%lld\n", (long long)micros);
+}
+
+JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_TouchOverlay_displayPointerEvent(
+        JNIEnv *env, jclass cls, jlong panel, jint phase, jfloat x, jfloat y) {
+    (void)env; (void)cls;
+    dm_android_display_pointer((uint64_t)panel, phase, x, y);
 }

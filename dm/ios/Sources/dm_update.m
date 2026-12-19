@@ -70,7 +70,7 @@ static NSString *upd_parse(NSData *d, int *build, NSString **note, int *urgent, 
 static void upd_fetch(int n);
 static void on_select(void) {   // 宿主在游戏主线程调：选角页每出现一次调一次 | Called by the host on the game main thread: once each time the character select page appears
     dispatch_async(dispatch_get_main_queue(), ^{   // 左安全区换成布局单位（2160 高）交给宿主，算法同 front_ios.m 给佣兵头像用的那处 | Convert the left safe area into layout units (2160 high) and hand it to the host; same algorithm as the place in front_ios.m used for the mercenary portrait
-        UIWindow *w = nil; for (UIScene *s in UIApplication.sharedApplication.connectedScenes) if ([s isKindOfClass:UIWindowScene.class]) { w = ((UIWindowScene *)s).windows.firstObject; if (w) break; }
+        UIWindow *w = nil; for (UIScene *s in UIApplication.sharedApplication.connectedScenes) if ([s isKindOfClass:UIWindowScene.class] && [s.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) { w = ((UIWindowScene *)s).windows.firstObject; if (w) break; }
         const char *tl = getenv("DM_TEST_SAFE_L"); CGFloat l = tl ? atof(tl) : w.safeAreaInsets.left, hh = w.bounds.size.height; if (hh > 0) dm_update_safe_left((int)lround(l / hh * 2160));
     });
     if (!g_url) return;

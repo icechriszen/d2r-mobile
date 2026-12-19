@@ -8,6 +8,10 @@ Platforms: iPhone / iPad (iOS 26 and later; iOS 18 – 25 with the older-API bui
 
 中文: [README.zh-CN.md](README.zh-CN.md) · Español: [README.es.md](README.es.md)
 
+## XREAL Dual Display · Beta
+
+On iPhone and Android, play on the glasses and use the device for combat controls or a relative trackpad. Open **Options → Custom → Dual Display**. Tested with XREAL One on iPhone 17 and Lenovo Y700. [Setup, controls and limitations](docs/XREAL.md)
+
 ## Cross-platform cloud saves in this fork
 
 **[R2 setup and usage guide (中文)](services/save-sync/README.zh-CN.md) · [English reference](services/save-sync/README.md)**

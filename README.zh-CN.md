@@ -8,6 +8,10 @@
 
 English: [README.md](README.md) · Español: [README.es.md](README.es.md)
 
+## XREAL 双屏显示 · Beta
+
+用眼镜看游戏，手机或平板用于战斗操作和触控板。入口在 **选项 → 自定义 → 双屏显示**。已在 iPhone 17 和联想 Y700 搭配 XREAL One 验证。[查看设备要求、操作方法与已知限制](docs/XREAL.zh-CN.md)
+
 ## 本分支：跨平台云存档
 
 **[跨平台云存档配置与使用教程（中文）](services/save-sync/README.zh-CN.md) · [English reference](services/save-sync/README.md)**

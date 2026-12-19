@@ -1,0 +1,35 @@
+name: DisplayProbe
+targets:
+  DisplayProbe:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - main.m
+      - ../Sources/dm_external_display.m
+      - ../Sources/dm_display_pointer.c
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: org.example.d2r.xreal.test
+      TARGETED_DEVICE_FAMILY: "1"
+      CLANG_ENABLE_OBJC_ARC: YES
+      CODE_SIGN_STYLE: Automatic
+      CURRENT_PROJECT_VERSION: 1
+      MARKETING_VERSION: "1.0"
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: D2R Display Probe
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        DmExternalDisplayProbe: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Phone
+                UISceneDelegateClassName: ProbeScene

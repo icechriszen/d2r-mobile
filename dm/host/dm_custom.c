@@ -113,7 +113,10 @@ static _Atomic int g_repaint;        // 默认 / 放弃之后：页上的勾选�
 const char *dm_save_commitdir(void);
 static int key_index(const char *k) { if (k) for (int i = 0; i < NK; i++) if (!strcmp(k, k_keys[i])) return i; return -1; }
 static char g_dir[1024];   // iOS 外壳启动时给的 Documents（main.m）：启动期（存档挂上之前）就要能读，覆盖层选择用 | Documents given by the iOS shell at startup (main.m): must be readable already during startup (before the save is mounted), used for overlay selection
-void dm_custom_init(const char *dir) { if (dir) strlcpy(g_dir, dir, sizeof g_dir); }
+#include "dm_display_store.inc"
+void dm_custom_init(const char *dir) {
+    if (dir) { strlcpy(g_dir, dir, sizeof g_dir); display_init(dir); }
+}
 static int file_path(char *p, size_t n) {
     if (g_dir[0]) { snprintf(p, n, "%s/sw_custom.txt", g_dir); return 1; }
     const char *c = dm_save_commitdir(); if (!c) return 0; snprintf(p, n, "%s/../sw_custom.txt", c); return 1; }
@@ -171,7 +174,18 @@ static void save(void) {
     if (ok) ok = rename(t, p) == 0;   // 先写临时文件再换名：写到一半被杀也不会留下半个文件 | Write a temporary file first and then rename: being killed halfway through the write does not leave half a file behind
     LOG("自定义设置：存盘%s", ok ? "" : "【红】失败");
 }
+#if DM_XREAL_GAME || defined(__ANDROID__)
+#define DISPLAY_PAGE 1
+#else
+#define DISPLAY_PAGE 0
+#endif
+static const char *custom_subpage(int index) {
+    return index==-3 ? "DMCloudSaves" : index==-2 ? "DMGrowthGuide" : "DMDisplay";
+}
 void dm_custom_on_uimsg(const char *cat, const char *act, const char *arg) {
+    if(DISPLAY_PAGE && cat&&act&&arg&&!strcmp(cat,"PanelManager")&&!strcmp(act,"ClosePanel")&&!strcmp(arg,"DMDisplay")){
+        dm_display_page_open(); return;
+    }
     if(cat&&act&&arg&&!strcmp(cat,"PanelManager")&&!strcmp(act,"ClosePanel")&&!strcmp(arg,"DMGrowthGuide")){dm_growth_ui_open();return;}
     if (arg && !strcmp(cat, "PanelManager") && !strcmp(act, "ClosePanel") && !strcmp(arg, "DMCloudSaves")) {
         extern void dm_r2_show(void) __attribute__((weak)); if (dm_r2_show) dm_r2_show(); return;
@@ -239,19 +253,24 @@ void dm_custom_ui_pump(unsigned long long root) {
     // buttons go to the original as before
     { int dm_padmode_current(void); uint64_t dm_padmode_page_keys(uint64_t); static int sel, scroll_selection; static dm_wref sel_sp; int pad = dm_padmode_current();
       { uint64_t cm = find_w(root, "ConfirmationModal", 1); if (cm && *(uint8_t *)(cm + 0x50)) pad = 0; }   // 原版「设定已更改，应用 / 放弃」确认框开着：键全还给它（实测：不让的话 A 落在我们这一行上、点不到「应用」） | The original "Settings changed, Apply / Discard" confirmation box is open: hand all keys back to it (measured: otherwise A lands on our row and "Apply" cannot be reached)
-      if (dm_wref_get(&sel_sp) != sp) { dm_wref_set(&sel_sp, sp); sel = -2; scroll_selection = 1; }
+      if (dm_wref_get(&sel_sp) != sp) { dm_wref_set(&sel_sp, sp); sel = -3; scroll_selection = 1;
+          if (!DISPLAY_PAGE) {
+              uint64_t button=find_w(sp,"DMDisplay",0), entry=find_w(sp,"TouchCS_XREntry",0);
+              if (button) *(uint8_t*)(button+0x50)=*(uint8_t*)(button+0x51)=0;
+              if (entry) *(uint8_t*)(entry+0x50)=0;
+          } }
       uint64_t dm = find_w(sp, "TouchCustomSel", 0), tw = 0, cw = 0; char nm[64];
       if (pad) { uint64_t ev = dm_padmode_page_keys(DM_BTN_UP | DM_BTN_DOWN | DM_BTN_A);
           if (ev) scroll_selection = 1;   // 仅跟随本次按键导航，不拉回之后的鼠标/触摸滚动 | Follow this navigation only; leave subsequent pointer scrolling alone.
           int d = (ev & DM_BTN_DOWN) ? 1 : (ev & DM_BTN_UP) ? -1 : 0;
-          for (int i = sel + d; d && i >= -2 && i < NK; i += d) {
-              if (i < 0) { if (find_w(sp, i==-2?"DMCloudSaves":"DMGrowthGuide", 0)) { sel = i; break; } continue; }
+          for (int i = sel + d; d && i >= -3 && i < NK; i += d) {
+              if (i < 0) { if ((i!=-1 || DISPLAY_PAGE) && find_w(sp, custom_subpage(i), 0)) { sel = i; break; } continue; }
               snprintf(nm, sizeof nm, "TouchCustom_%s", k_keys[i]);
               if (find_w(sp, i == 0 ? k_lang_box[LANG_N - 1] : nm, 0)) { sel = i; break; }
           }
           if (sel < 0) {
-              cw = tw = find_w(sp, sel==-2?"DMCloudSaves":"DMGrowthGuide", 0);
-              if ((ev & DM_BTN_A) && cw) { extern void dm_r2_show(void); if(sel==-2)dm_r2_show();else dm_growth_ui_open(); }
+              cw = tw = find_w(sp, custom_subpage(sel), 0);
+              if ((ev & DM_BTN_A) && cw) { extern void dm_r2_show(void); if(sel==-3)dm_r2_show();else if(sel==-2)dm_growth_ui_open();else if(DISPLAY_PAGE)dm_display_page_open(); }
           } else {
               snprintf(nm, sizeof nm, "TouchCustom_%s", k_keys[sel]);
               cw = find_w(sp, sel == 0 ? k_lang_box[LANG_N - 1] : nm, 0);

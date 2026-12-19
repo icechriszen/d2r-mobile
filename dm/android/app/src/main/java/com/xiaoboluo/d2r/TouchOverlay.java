@@ -43,7 +43,7 @@ public final class TouchOverlay extends View {
     private static native void nativeView(float x, float y, float width, float height);
     private final float density;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private static final int GLYPHS=119, HUD=167, DRAW_FLOATS=185;
+    private static final int GLYPHS=119, HUD=167, DRAW_FLOATS=190;
     private final float[] layout = new float[DRAW_FLOATS];
     // 每个刷新周期比较完整绘图快照；坐标、可见性、按下状态与技能组任一变化才重画。
     // The native layout is checked once per refresh; the view redraws only when it differs from what was last drawn
@@ -54,6 +54,43 @@ public final class TouchOverlay extends View {
     // Game view rect: the full-window view still receives every touch, but drawing and hit points use this rectangle (smaller
     // than the window in true fullscreen); compared every frame, native is told and the view redraws only when it changes.
     private boolean debugNoHud;
+    int trackpadSpeed=100;
+    private boolean externalFrame, glassesPanel;
+    static native long panelToken();
+    void setExternalFrame(boolean value) { externalFrame = value; invalidate(); }
+    void setGlassesPanel(boolean value) {
+        if (value == glassesPanel) return;
+        cancelTouches();
+        glassesPanel = value;
+        invalidate();
+    }
+
+    static native void displayBack(long panel);
+    private final Paint deckStick = new Paint(Paint.ANTI_ALIAS_FLAG);
+    final DisplayDeck deck = new DisplayDeck();
+    private void layoutDeck() {
+        deck.layout(getWidth(), getHeight(), safeLeft*density, safeRight*density, safeBottom*density);
+    }
+    int hitDeck(float x, float y) { layoutDeck(); return deck.hit(x,y); }
+    void pressDeck(int next) {
+        if (deck.down != next) { deck.down = next; invalidate(); }
+    }
+    static native void displayPointerEvent(long panel, int phase, float x, float y);
+
+    void drawGlasses(Canvas canvas, boolean panel, DisplayTrackpad pointer, Paint cursor) {
+        if (!inputEnabled || viewW() <= 0 || viewH() <= 0) return;
+        nativeLayout(layout);
+        canvas.save();
+        canvas.translate(viewRect[0], viewRect[1]);
+        canvas.scale(density, density);
+        hud(canvas);
+        if (panel) {
+            float x = pointer.x * viewW(), y = pointer.y * viewH();
+            cursor.setColor(0xff151515); canvas.drawCircle(x,y,7,cursor);
+            cursor.setColor(0xffffdf88); canvas.drawCircle(x,y,5,cursor);
+        }
+        canvas.restore();
+    }
     private final int[] viewRect = new int[4], lastRect = new int[4];
     private boolean rectValid;
     private float viewXdp, viewYdp, viewWdp, viewHdp;
@@ -442,10 +479,49 @@ public final class TouchOverlay extends View {
             pen+=g.optDouble("adv");
         }
     }
-    private void hud(Canvas c) {
+    private final int[] beltIds = new int[4];
+    private final Bitmap[] beltIcons = new Bitmap[4];
+    private final RectF beltRect = new RectF();
+
+    // Only on the controller. The game still draws the liquid on the external surface.
+    private final Paint orbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final android.graphics.Path orbClip = new android.graphics.Path();
+    private static android.graphics.Shader liquid(int light, int dark) {
+        return new android.graphics.RadialGradient(-.22f,-.28f,1.35f,light,dark,android.graphics.Shader.TileMode.CLAMP);
+    }
+    private final android.graphics.Shader lifeLiquid=liquid(0xffff4634,0xff570303),
+            poisonLiquid=liquid(0xff9ce846,0xff10510d), manaLiquid=liquid(0xff538cff,0xff041357);
+    private void orb(Canvas c,float cx,float u,int index,android.graphics.Shader shader) {
+        float maximum=layout[HUD+index+1];
+        if (!(maximum>0 && u>0)) return;
+        float fraction=Math.max(0,Math.min(1,layout[HUD+index]/maximum));
+        c.save();
+        c.translate(cx,1241*u);
+        c.scale(78.5f*u,78.5f*u);
+        if (orbClip.isEmpty()) orbClip.addCircle(0,0,1,android.graphics.Path.Direction.CW);
+        c.clipPath(orbClip);
+        c.drawColor(0xff130e13);
+        if (fraction>0) {
+            float top=1-2*fraction;
+            c.clipRect(-1,top,1,1);
+            orbPaint.setShader(shader);
+            c.drawRect(-1,-1,1,1,orbPaint);
+            orbPaint.setShader(null);
+            orbPaint.setColor(0x68ffffff);
+            c.drawRect(-1,top,1,top+.035f,orbPaint);
+            orbPaint.setAlpha(255);
+        }
+        c.restore();
+    }
+    private void hud(Canvas c) { hud(c, false); }
+    private void hud(Canvas c, boolean phoneBelt) {
         if(hudUi==null || layout[HUD]==0) return;
         float u=viewH()/1320;
         try {
+            if (phoneBelt) {
+                orb(c,hudX(949,u),u,8,layout[HUD+22]!=0 ? poisonLiquid : lifeLiquid);
+                orb(c,hudX(1831,u),u,10,manaLiquid);
+            }
             JSONObject base=hudUi.getJSONObject("base");hudImage(c,"base_full.png",base.getDouble("x"),base.getDouble("y"),u);
             JSONArray slots=hudUi.getJSONArray("slots"), inner=hudUi.getJSONArray("inner"), menu=slots.getJSONArray(5);
             boolean alert=layout[HUD+12]>0 || layout[HUD+13]>0, held=layout[4+10*5+4]!=0;
@@ -463,6 +539,26 @@ public final class TouchOverlay extends View {
             hudText(c,String.format(Locale.ROOT,manaFormat,(int)layout[HUD+10],(int)layout[HUD+11]),vital.getJSONObject("glyphs"),vital.getDouble("right_x"),vital.getDouble("baseline"),false,u);
             for(int i=1;i<=4;i++) if(layout[HUD+2+i]>0) {
                 JSONArray s=slots.getJSONArray(i);
+                if (phoneBelt) {
+                    int col=i-1, code=(int)layout[HUD+18+col];
+                    if (beltIds[col]!=code) {
+                        beltIds[col]=code;
+                        String key = ""+(char)(code&255)+(char)((code>>8)&255)+(char)((code>>16)&255);
+                        beltIcons[col]=key.matches("[a-z0-9]{3}") ? image("hud_v4_ui/belt_"+key+".png") : null;
+                    }
+                    Bitmap b=beltIcons[col];
+                    if (b!=null) {
+                        float slotx=hudX(s.getDouble(0)+inner.getDouble(0),u);
+                        float sloty=(float)(s.getDouble(1)+inner.getDouble(1))*u;
+                        float slotw=(float)(inner.getDouble(2)-inner.getDouble(0)+1)*u;
+                        float hSlot=(float)(inner.getDouble(3)-inner.getDouble(1)+1)*u;
+                        float scale=Math.min(slotw/b.getWidth(),hSlot/b.getHeight());
+                        float dx=(slotw-b.getWidth()*scale)/2, dy=(hSlot-b.getHeight()*scale)/2;
+                        beltRect.set(slotx+dx,sloty+dy,slotx+slotw-dx,sloty+hSlot-dy);
+                        paint.setColor(Color.WHITE);
+                        c.drawBitmap(b,null,beltRect,paint);
+                    }
+                }
                 hudText(c,Integer.toString((int)layout[HUD+2+i]),badge.getJSONObject("glyphs"),s.getDouble(0)+inner.getDouble(2)+badge.getDouble("dx"),s.getDouble(1)+inner.getDouble(3)+badge.getDouble("dy"),true,u);
             }
             int players=(int)layout[HUD+7];
@@ -489,7 +585,14 @@ public final class TouchOverlay extends View {
     public void setDebugNoHud(boolean v) { debugNoHud=v; drawnValid=false; invalidate(); }
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas); if (!inputEnabled || controllerMode || nativeModeBusy()) return;
-        if (debugNoHud) { if (syncViewRect()) invalidate(); return; }
+        if (debugNoHud || glassesPanel) {
+            if (syncViewRect()) invalidate();
+            if (!debugNoHud && glassesPanel) {
+                layoutDeck();
+                deck.draw(canvas, menuLabels[2], menuLabels[1]);
+            }
+            return;
+        }
         // 整窗视图只负责收触点；绘制平移到游戏视图矩形里，放大仍然按 density，于是 layout / HUD 里原有的视图内 dp 直接可用。
         // The full-window view only collects touches; drawing is translated into the game view rect and still scaled by density,
         // so the view-local dp in the layout / HUD can be drawn as-is.
@@ -526,11 +629,26 @@ public final class TouchOverlay extends View {
         int jp=4+12*5;
         if (layout[jp+3]!=0 && !navigation && layout[HUD+14]==0 && layout[jp+2]>0) {
             float jx=layout[jp],jy=layout[jp+1],jr=layout[jp+2]; boolean active=layout[jp+4]!=0;
+            if (externalFrame) {
+                Paint ring=deckStick;
+                ring.setStyle(Paint.Style.FILL);
+                ring.setColor(0xff1c1d20);
+                canvas.drawCircle(jx,jy,jr*.84f,ring);
+                ring.setStyle(Paint.Style.STROKE);
+                ring.setStrokeWidth(jr*.02f);
+                ring.setColor(active?0xffd0ae73:0xff67686c);
+                canvas.drawCircle(jx,jy,jr*.84f,ring);
+            }
             drawArt(canvas,"stick:1:"+(active?1:0),jx-jr,jy-jr,2*jr,(bc,side,t,sc)->joyBaseArt(bc,side,active));
             float tx=jx+layout[HUD+16]/32767f*jr, ty=jy-layout[HUD+17]/32767f*jr, th=23*k;
+            if (externalFrame) {
+                deckStick.setStyle(Paint.Style.FILL);
+                deckStick.setColor(active?0xffe1bf86:0xffb2b3b5);
+                canvas.drawCircle(tx,ty,th*.92f,deckStick);
+            }
             drawArt(canvas,"stick:0:"+(active?1:0),tx-th,ty-th,2*th,(bc,side,t,sc)->joyThumbArt(bc,side,active));
         }
-        hud(canvas);
+        hud(canvas, externalFrame);
         canvas.restore();
     }
 }

@@ -38,6 +38,18 @@ int main(void) {
         double got = nvn_pace_hz(h[i].scr, h[i].floor); int ok = got > h[i].want - 1e-9 && got < h[i].want + 1e-9;
         printf("%-52s 期望 %7.3f Hz → 真结果 %7.3f Hz %s\n", h[i].why, h[i].want, got, ok ? "✓" : "✗"); fail += !ok; n++;
     }
+    struct { double refresh, target, expect; } xr[] = {
+        {90,60,60}, {120,60,60}, {144,60,60}, {90,30,30}, {144,30,30},
+        {59.94,60,59.94}, {119.88,30,29.97}, {50,60,50}, {0,60,60}
+    };
+    for (int i=0; i<(int)(sizeof xr/sizeof *xr); ++i) {
+        double rate = nvn_external_hz(xr[i].refresh,xr[i].target);
+        if (rate<xr[i].expect-1e-9 || rate>xr[i].expect+1e-9) {
+            fprintf(stderr, "external %.2f / %.2f gave %.2f\n",xr[i].refresh,xr[i].target,rate);
+            ++fail;
+        }
+        ++n;
+    }
     printf("== %d 项，失败 %d ==\n", n, fail);
     return fail != 0;
 }

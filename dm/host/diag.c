@@ -827,6 +827,11 @@ static void hud_tick(uint64_t G) {        // 每拍：受控玩家等级 / 本�
         module_t *mm = main_mod();
         if (mm) { int (*get)(uint64_t, int, int) = (int (*)(uint64_t, int, int))(mm->base + 0x5b9290);
             h.hp = get(player, 6, 0) >> 8; h.hp_max = get(player, 7, 0) >> 8; h.mp = get(player, 8, 0) >> 8; h.mp_max = get(player, 9, 0) >> 8; }
+        // states.txt: poison = 2. Reuse the existing extended stat list
+        // bitmap convention; ordinary damage must never imply poisoning.
+        { uint64_t sl=0; uint32_t flags=0, states=0;
+          h.poisoned=tk_rd(player+0x88,&sl,8) && sl && tk_rd(sl+0x1c,&flags,4)
+              && (flags>>31) && tk_rd(sl+0xb30,&states,4) && ((states>>2)&1); }
         uint32_t sp = 0, kp = 0, pm = 0; stat_read(player, 4, &sp); stat_read(player, 5, &kp); h.points = (int)(sp + kp);
         if (tk_rd(player + 0xC, &pm, 4)) h.dead = dm_hud_player_mode_dead(pm);   // 单位 +0xC = 动画模式（dm_hud.h） | Unit +0xC = animation mode (dm_hud.h)
         // 手上物品：这里是服务端玩家，只作诊断；h.holding 由 dm_hud_get 取客户端的真值（dm_hud.c）。两端持续不一致（服务端光标挂着、客户端手上空了）记红行：
@@ -852,7 +857,12 @@ static void hud_tick(uint64_t G) {        // 每拍：受控玩家等级 / 本�
         state_item it;
         if (tk_rd(inv + 0x10, &u, 8))
             for (unsigned k = 0; u && k < 1024 && state_read_item(u, &it, 0, &next); k++) {
-                if (it.mode == 2) h.belt[it.x % 4]++;                       // 腰带物品 x = 0..15，列 = x % 4（与 LEFT/UP/RIGHT/DOWN 对应） | Belt items x = 0..15, column = x % 4 (matching LEFT/UP/RIGHT/DOWN)
+                if (it.mode == 2 && (unsigned)it.x < 16) {
+                    ++h.belt[it.x % 4];
+                    // Read on the same game tick as counts. Never pass a live item pointer to UI.
+                    if (mm && it.x < 4)
+                        h.belt_code[it.x] = ((uint32_t (*)(uint64_t))(mm->base + 0x570260))(u) & 0xffffffu;
+                }                       // 腰带物品 x = 0..15，列 = x % 4（与 LEFT/UP/RIGHT/DOWN 对应） | Belt items x = 0..15, column = x % 4 (matching LEFT/UP/RIGHT/DOWN)
                 if (it.cls == CLS_TSC) h.portal++;
                 if (it.cls == CLS_TBK) { uint32_t q = 0; if (stat_read(u, 70, &q)) h.portal += (int)q; }   // stat 70 = quantity
                 u = next;

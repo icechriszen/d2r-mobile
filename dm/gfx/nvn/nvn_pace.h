@@ -29,3 +29,10 @@ static inline double nvn_pace_hz(double screen_hz, double floor_hz) {
     if (screen_hz <= 0 || floor_hz <= 0) return floor_hz;
     double k = (double)(long)(screen_hz / floor_hz + 0.02); return k >= 1 ? screen_hz / k : screen_hz;
 }
+
+// A 90 Hz sink would turn a 60 fps floor into 90 fps. Bound automatic output
+// only on the external route. Preserve fractional (59.94/29.97) and slower sinks.
+static inline double nvn_external_hz(double screen_hz, double target) {
+    double rate = nvn_pace_hz(screen_hz, target);
+    return rate > target ? target : rate;
+}

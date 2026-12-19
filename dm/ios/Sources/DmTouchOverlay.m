@@ -192,6 +192,42 @@ static void v4text(NSString *str, NSDictionary *glyphs, CGFloat x, CGFloat basel
         pen+=[gm[@"adv"] doubleValue];
     }
 }
+static void drawVitalText(NSDictionary *ui,dm_hud_info h,CGFloat W,CGFloat u) {
+    NSDictionary *vt=ui[@"vital"];   // 生命 / 法力：球顶上方居中，效果图字形原生分辨率（原生数值文字已挪出屏幕） | Life / mana: centered above the top of the orb, mockup glyphs at native resolution (the native numeric text has been moved off screen)
+    v4text([NSString stringWithFormat:@(dm_ui("dmHudLife")),h.hp,h.hp_max],vt[@"glyphs"],[vt[@"left_x"] doubleValue],[vt[@"baseline"] doubleValue],0,W,u);
+    v4text([NSString stringWithFormat:@(dm_ui("dmHudMana")),h.mp,h.mp_max],vt[@"glyphs"],[vt[@"right_x"] doubleValue],[vt[@"baseline"] doubleValue],0,W,u);
+}
+// The game renders the actual liquid on the sink. Paint the holes in
+// the controller art from the same HUD sample used for the numbers.
+static void drawLiquid(CGContextRef c,CGFloat x,CGFloat u,int value,int maximum,int tint) {
+    if (maximum<=0 || u<=0) return;
+    CGFloat t=MAX(0,MIN(1,(CGFloat)value/maximum));
+    CGContextSaveGState(c);
+    CGContextTranslateCTM(c,x,1241*u);
+    CGContextScaleCTM(c,78.5*u,78.5*u);
+    CGRect ball=CGRectMake(-1,-1,2,2);
+    CGContextAddEllipseInRect(c,ball);
+    CGContextClip(c);
+    CGContextSetRGBFillColor(c,.075,.055,.075,1);
+    CGContextFillRect(c,ball);
+    if (t>0) {
+        static CGGradientRef gradients[3];
+        static dispatch_once_t once;
+        dispatch_once(&once,^{
+            const CGFloat rgb[][8]={{1,.27,.20,1,.34,.01,.01,1},
+                {.61,.91,.27,1,.06,.32,.05,1},{.33,.55,1,1,.02,.07,.34,1}};
+            CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
+            for(int j=0;j<3;j++) gradients[j]=CGGradientCreateWithColorComponents(space,rgb[j],NULL,2);
+            CGColorSpaceRelease(space);
+        });
+        CGPoint p=CGPointMake(-.22,-.28);
+        CGContextClipToRect(c,CGRectMake(-1,1-2*t,2,2*t));
+        CGContextDrawRadialGradient(c,gradients[tint],p,0,p,1.35,kCGGradientDrawsAfterEndLocation);
+        CGContextSetGrayFillColor(c,1,.41);
+        CGContextFillRect(c,CGRectMake(-1,1-2*t,2,.035));
+    }
+    CGContextRestoreGState(c);
+}
 - (void)drawV4:(CGContextRef)c {
     NSDictionary *ui=v4ui(); const dm_hud_info h=self.hud; const dm_tc_state *s=self.controls;
     if(!ui || !dm_hud_bar_visible(&h,self.navigationMode && !self.dialogOnly,self.hudBlocked)) return;   // 只在局内常态显示：面板 / 读取画面 / 过场（导航态）与死亡时让开，不挡游戏自己的画面（dm_hud.h） | Shown only in the normal in-run state: yields during panels / loading screen / cutscenes (navigation mode) and on death, so it does not cover the game's own picture (dm_hud.h)
@@ -199,6 +235,10 @@ static void v4text(NSString *str, NSDictionary *glyphs, CGFloat x, CGFloat basel
     CGFloat (^X)(CGFloat)=^(CGFloat px){ return (px-1434)*u+W/2; };
     // 底栏静态美术：效果图原生分辨率直接贴（不经游戏 1568×720 渲染再放大）；腰带格内挖空透出游戏画的药水、球心挖空透出球液
     // Bottom bar static art: blit the mockup directly at native resolution (not rendered by the game at 1568×720 and then upscaled); the belt cells are cut out to show the potions drawn by the game, and the orb centers are cut out to show the orb liquid
+    if (self.detachedGame) {
+        drawLiquid(c,X(949),u,h.hp,h.hp_max,h.poisoned?1:0);
+        drawLiquid(c,X(1831),u,h.mp,h.mp_max,2);
+    }
     UIImage *full=v4img(@"base_full.png"); NSDictionary *bo=ui[@"base"];
     if(full) { CGFloat sc=self.contentScaleFactor; CGRect r=CGRectMake(round(X([bo[@"x"] doubleValue])*sc)/sc,round([bo[@"y"] doubleValue]*u*sc)/sc,round(full.size.width*u*sc)/sc,round(full.size.height*u*sc)/sc);
         [[self controlArt:@"v4base" size:r.size draw:^(CGContextRef c){ [full drawInRect:(CGRect){CGPointZero,r.size}]; }] drawInRect:r]; }   // 按屏幕尺寸缩好缓存一次，重画时 1:1 贴、不再每次重采样 | scaled to the screen once and cached, so a redraw blits 1:1 instead of resampling
@@ -217,9 +257,7 @@ static void v4text(NSString *str, NSDictionary *glyphs, CGFloat x, CGFloat basel
     CGContextSetFillColorWithColor(c,rgb(e[@"fill"]).CGColor); CGContextFillRect(c,CGRectMake(X(x0+1),(y+1)*u,(x1-x0-2)*u*h.exp_permille/1000.0,(eh-2)*u));
     int ticks=[e[@"ticks"] intValue]; CGContextSetFillColorWithColor(c,rgb(e[@"track"]).CGColor);
     for(int t=1;t<ticks;t++) CGContextFillRect(c,CGRectMake(X(x0+round((x1-x0)*t/(double)ticks)),(y+1)*u,u,(eh-2)*u));
-    NSDictionary *vt=ui[@"vital"];   // 生命 / 法力：球顶上方居中，效果图字形原生分辨率（原生数值文字已挪出屏幕） | Life / mana: centered above the top of the orb, mockup glyphs at native resolution (the native numeric text has been moved off screen)
-    v4text([NSString stringWithFormat:@(dm_ui("dmHudLife")),h.hp,h.hp_max],vt[@"glyphs"],[vt[@"left_x"] doubleValue],[vt[@"baseline"] doubleValue],0,W,u);
-    v4text([NSString stringWithFormat:@(dm_ui("dmHudMana")),h.mp,h.mp_max],vt[@"glyphs"],[vt[@"right_x"] doubleValue],[vt[@"baseline"] doubleValue],0,W,u);
+    drawVitalText(ui,h,W,u);
     NSDictionary *lv=ui[@"lv"];
     v4text([NSString stringWithFormat:@"Lv %d · %d%%",h.level,h.exp_permille/10],lv[@"glyphs"],[lv[@"x"] doubleValue],[lv[@"baseline"] doubleValue],0,W,u);
     // 角标：腰带四列件数（第 1–4 格），右下内角右对齐（回城不要书 / 卷轴、不显示次数，第 5 格是十字）
@@ -227,6 +265,20 @@ static void v4text(NSString *str, NSDictionary *glyphs, CGFloat x, CGFloat basel
     NSArray *slots=ui[@"slots"], *in=ui[@"inner"]; NSDictionary *bd=ui[@"badge"];
     int counts[5]={0,h.belt[0],h.belt[1],h.belt[2],h.belt[3]};
     for(int i=1;i<=4;i++) { if(!counts[i]) continue;
+        if (self.detachedGame && h.belt_code[i-1]) {
+            uint32_t code=h.belt_code[i-1];
+            NSString *name=[NSString stringWithFormat:@"belt_%c%c%c.png",code&255,(code>>8)&255,(code>>16)&255];
+            UIImage *img=v4img(name);
+            if (img) {
+                CGFloat w=([in[2] doubleValue]-[in[0] doubleValue]+1)*u;
+                CGFloat ht=([in[3] doubleValue]-[in[1] doubleValue]+1)*u;
+                CGFloat scale=MIN(w/img.size.width,ht/img.size.height);
+                CGFloat x=X([slots[i][0] doubleValue]+[in[0] doubleValue]);
+                CGFloat y=([slots[i][1] doubleValue]+[in[1] doubleValue])*u;
+                [img drawInRect:CGRectMake(x+(w-img.size.width*scale)/2,y+(ht-img.size.height*scale)/2,
+                                           img.size.width*scale,img.size.height*scale)];
+            }
+        }
         v4text([NSString stringWithFormat:@"%d",counts[i]],bd[@"glyphs"],[slots[i][0] doubleValue]+[in[2] doubleValue]+[bd[@"dx"] doubleValue],[slots[i][1] doubleValue]+[in[3] doubleValue]+[bd[@"dy"] doubleValue],1,W,u); }
     // 难度：第 0 格当前档数字；选择条展开时画 8 格（当前档不透明、其余略淡）
     // Difficulty: cell 0 shows the current level number; when the selector strip is expanded, draw 8 cells (current level opaque, the rest slightly faded)
@@ -379,5 +431,22 @@ static void v4text(NSString *str, NSDictionary *glyphs, CGFloat x, CGFloat basel
         @"source":TARGET_OS_SIMULATOR?@"uikit_simulator_overlay":@"uikit_device_overlay",
         @"right_aim":@{@"rx":@(s->rx),@"ry":@(s->ry),@"owner_slot":@(s->aim_slot),@"map_cancel_active":@(s->map_cancel_active),@"navigation_suppressed":@(s->navigation_mode),@"mapping":@"UIKit dx/r, -dy/r; independent clamped SDK axes"},
         @"state":self.navigationMode?@"navigation":@"game",@"joystick":joystick,@"coordinate_space":@"UIKit points",@"view_size_pt":@[@(s->layout.width),@(s->layout.height)],@"navigation":@(self.navigationMode),@"controls":a,@"portal_request":@{@"gesture_epoch":@(s->gesture_epoch),@"binding_identity":@(s->portal_binding_identity),@"scene_epoch":@(s->portal_scene_epoch),@"phase":@(s->portal_phase),@"pending":@(s->portal_pending)},@"portal_binding_verified":@NO,@"game_hud_relayout_verified":@NO};
+}
+@end
+
+@implementation DmExternalVitals {
+    dm_hud_info _sample;
+}
+- (void)refreshFrom:(DmTouchOverlay *)overlay {
+    dm_hud_info h=overlay.hud;
+    self.hidden=overlay.hidden || !dm_hud_bar_visible(&h,overlay.navigationMode && !overlay.dialogOnly,overlay.hudBlocked);
+    if (!self.hidden && (h.hp!=_sample.hp || h.hp_max!=_sample.hp_max ||
+                         h.mp!=_sample.mp || h.mp_max!=_sample.mp_max)) {
+        _sample=h;
+        [self setNeedsDisplay];
+    }
+}
+- (void)drawRect:(CGRect)rect {
+    drawVitalText(v4ui(),_sample,self.bounds.size.width,self.bounds.size.height/1320.0);
 }
 @end

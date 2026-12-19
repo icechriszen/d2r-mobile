@@ -10,7 +10,7 @@
 #include <string.h>
 #include <time.h>
 #include <stdarg.h>
-enum { CLOSED, HOME, CONNECT, HISTORY, DETAIL, CONFIRM, NOTICE };
+enum { CLOSED, HOME, CONNECT, HISTORY, DETAIL, CONFIRM, NOTICE, DISPLAY_SETTINGS };
 static ds_ui_view v;
 static cJSON *state,*records,*detail;
 static _Atomic int dirty=1,want_open,shown;
@@ -69,7 +69,30 @@ static void refresh(void){char *s=dm_r2_status();cJSON *n=s?cJSON_Parse(s):NULL;
     }}
 void dm_sync_ui_changed(void){atomic_store(&dirty,1);}
 void dm_sync_ui_open(void){atomic_store(&want_open,1);}
+int dm_sync_ui_display_active(void){return page==DISPLAY_SETTINGS;}
+int dm_sync_ui_display_open(void){
+    if(page) return 0;
+    epoch++;
+    changed_page(DISPLAY_SETTINGS);
+    atomic_store(&shown,1);
+    return 1;
+}
 int dm_sync_ui_active(void){return atomic_load(&shown);}
+// Capture the header independently of the clipped options body. A late
+// release must never dismiss a different confirmation or a reopened page.
+int dm_sync_ui_close_pointer(int phase, int hit){
+    static unsigned generation;
+    static int pressed;
+    if(phase==1){
+        pressed=dm_sync_ui_active() && hit;
+        generation=v.generation;
+        return pressed;
+    }
+    if(phase!=2 || !pressed)return 0;
+    pressed=0;
+    if(hit && dm_sync_ui_active() && generation==v.generation)dm_sync_ui_action("back");
+    return 1;
+}
 void dm_sync_ui_close(void){
     changed_page(CLOSED);atomic_store(&shown,0);epoch++;waiting=0;paste_waiting=0;
     ds_secret_free(connection);connection=NULL;cJSON_Delete(detail);detail=NULL;
@@ -112,6 +135,7 @@ void dm_sync_ui_tick(void){
 }
 void dm_sync_ui_action(const char *a){
     if(!page||!a)return;
+    if(page==DISPLAY_SETTINGS){if(eq(a,"back"))dm_sync_ui_close();return;}
     if(eq(a,"back")){
         if(page==HOME){dm_sync_ui_close();return;}
         if(page==CONFIRM){ds_secret_free(connection);connection=NULL;changed_page(confirmation_parent);return;}

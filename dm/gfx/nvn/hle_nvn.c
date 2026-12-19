@@ -1381,10 +1381,17 @@ static int pace_adapt_enabled(void) {
     if (g_pa < 0) { const char *e = getenv("DM_PACE_ADAPT"); g_pa = e && *e == '1'; }
     return g_pa;
 }
+#ifdef __ANDROID__
+static _Atomic int g_android_external;
+void nvn_android_external(int on) { atomic_store(&g_android_external, on); }
+#endif
 static double present_auto_hz(double screen_hz) {
 #ifdef __ANDROID__
     // Android has no Metal display-link pacer, so apply the power-saving target here.
-    if (mtl_fps_target() == 30) return dm_pace_hz(screen_hz, 30);
+    int target = mtl_fps_target() == 30 ? 30 : 60;
+    if (atomic_load(&g_android_external) && (target == 30 || !pace_adapt_enabled()))
+        return nvn_external_hz(screen_hz, target);
+    if (target == 30) return dm_pace_hz(screen_hz, 30);
 #endif
     // 自适应目标是最高60，而旧Apple策略是至少60；两者不共用取整方向。首帧/刷新率改变也受上限约束。
     // Adaptive pacing caps at 60; the legacy Apple policy has a floor of 60. Cap the first frame and refresh changes too.
@@ -1596,6 +1603,22 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
     // Actual presentation interval (windowed mode): taken 8 presents late (the presented callback has arrived by then), as the difference between the n-th and the (n−1)-th; −1 = discarded
     if (o->presents > 9) { uint64_t n = o->presents - 8; double a_ = mtl_presented_time(n), b_ = mtl_presented_time(n - 1);
         if (a_ < 0) trow(f - 8, "@presented_ms", -1); else if (a_ > 0 && b_ > 0) trow(f - 8, "@presented_ms", (a_ - b_) * 1e3);
+        #if defined(__ANDROID__)
+        // Optional Vulkan queue trace, not panel refresh or photon latency.
+        static int trace = -1;
+        if (trace < 0) trace = getenv("DM_XR_METRICS") && atoi(getenv("DM_XR_METRICS"));
+        if (trace) {
+            static char times[1024];
+            static unsigned used, count;
+            int us = a_ < 0 ? -1 : a_ > 0 && b_ > 0 ? (int)((a_-b_)*1e6+.5) : 0;
+            int len = snprintf(times+used,sizeof(times)-used," %d",us);
+            if (len > 0 && (unsigned)len < sizeof(times)-used) used += (unsigned)len;
+            if (++count == 60) {
+                LOG("[xr3] us %llu %.3f%s",(unsigned long long)n,now_ns()/1e9,times);
+                used = count = 0;
+            }
+        }
+        #endif
         g_pres_iv[g_presn++ % TWIN] = a_ < 0 ? -1 : (a_ > 0 && b_ > 0 ? (a_ - b_) * 1e3 : 0);
         { double iv_ = a_ < 0 ? -1 : (a_ > 0 && b_ > 0 ? (a_ - b_) * 1e3 : 0); mtl_ub_present(iv_); }   // 同进程交替测量（DM_NVN_UB）按相统计上屏间隔；没开时只是一次原子读 | same-process alternating measurement (DM_NVN_UB) tallies on-screen present intervals per phase; when off it is just one atomic read
         dm_perf_present(a_ < 0 ? -1 : (a_ > 0 && b_ > 0 ? (a_ - b_) * 1e3 : 0));   // 上屏间隔另存一圈，tsummary 每 300 帧报掉帧（M1 判据） | on-screen present intervals are also kept in a separate ring; tsummary reports dropped frames every 300 frames (M1 criterion)

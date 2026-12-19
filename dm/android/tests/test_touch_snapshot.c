@@ -14,13 +14,14 @@
 #include "dm/android/touch_android.c"
 #include "dm/ios/Sources/dm_touch_controls.c"
 
-_Static_assert(DM_ANDROID_TOUCH_DRAW_FLOATS == 185, "Review the Java/native ABI before changing this test");
+_Static_assert(DM_ANDROID_TOUCH_DRAW_FLOATS == 190, "Review the Java/native ABI before changing this test");
 enum { DRAW_JOY = 12, DRAW_SWAP = 13, DRAW_DIFF = 14, DRAW_PICK0 = 15 };
 static const char *case_name = "startup";
 static unsigned checks, cases;
 static uint64_t test_clock_ns = UINT64_C(100000000000), test_sample;
 static int observed_panel;
 static unsigned panel_calls;
+static int expected_pointer_phase = -1;
 
 #define REQUIRE(expression) do { \
     ++checks; \
@@ -39,6 +40,12 @@ static void unexpected_host_call(const char *name) {
  * must link. Neutral read-only state is deliberate. Unrelated mutations fail
  * loudly rather than silently pretending to execute game behavior.
  */
+int dm_drop_haptic_take(void) { return 0; }
+void front_android_drop_haptic(int tier) { (void)tier; unexpected_host_call(__func__); }
+void dm_touch_game_set_scene(int game, uint64_t scene_epoch, uint64_t world_epoch) {
+    REQUIRE(game == 0 || game == 1);
+    REQUIRE(scene_epoch != 0 && world_epoch != 0);
+}
 uint64_t now_ns(void) { return test_clock_ns; }
 uint64_t dm_input_samples(void) { return test_sample; }
 void dm_cursor_clear(void) {}
@@ -46,7 +53,8 @@ int dm_cursor_pending(void) { return 0; }
 int dm_padmode_busy(void) { return 0; }
 int dm_freetp_zr_free(int zl) { (void)zl; return 0; }
 void dm_ui_hand_idle(int idle) { (void)idle; }
-int dm_ui_panel_state(void) { return 0; }
+static int bank, holding, drop_valid, kind=1, buys, sells, tabs, bag, sell_drop;
+int dm_ui_panel_state(void) { return bank; }
 int dm_ui_tap_box(void) { return 0; }
 uint32_t dm_ui_cur_stack_id(void) { return 0; }
 uint32_t dm_ui_hover_unid(void) { return 0; }
@@ -54,7 +62,8 @@ int dm_ui_targeting(void) { return 0; }
 int dm_ui_touch_active(void) { return 0; }
 int dm_ui_bind_active(void) { return 0; }
 int dm_belt_rows(int *expanded) { if (expanded) *expanded = 0; return 1; }
-void dm_hud_get(dm_hud_info *out) { memset(out, 0, sizeof *out); }
+static dm_hud_info belt_fixture;
+void dm_hud_get(dm_hud_info *out) { *out = belt_fixture; if (bank) { out->valid=1; out->holding=holding; } }
 int dm_custom_get(const char *key) { (void)key; return 0; }
 /* 安全区单位由桥按视图高换算后交来，用例直接读；视图矩形用例要验它。 | The bridge hands the safe-area units in after converting by the view height; the view-rectangle case reads them back. */
 static int seen_safe_left = -1, seen_safe_right = -1;
@@ -88,18 +97,24 @@ void dm_points_get(dm_points_info *out) { memset(out,0,sizeof *out); }
 void dm_stat_add(int stat,int n) { (void)stat; (void)n; unexpected_host_call(__func__); }
 void dm_skill_add_selected(void) { unexpected_host_call(__func__); }
 
-void dm_cursor_set_screen(float x, float y, float w, float h) { (void)x; (void)y; (void)w; (void)h; unexpected_host_call(__func__); }
-void dm_ui_touch(int phase, float x, float y) { (void)phase; (void)x; (void)y; unexpected_host_call(__func__); }
+void dm_cursor_set_screen(float x, float y, float w, float h) { if (bank) return; (void)x; (void)y; (void)w; (void)h; unexpected_host_call(__func__); }
+void dm_ui_touch(int phase, float x, float y) {
+    if (expected_pointer_phase < 0) unexpected_host_call(__func__);
+    REQUIRE(phase == expected_pointer_phase);
+    if (phase != 3) REQUIRE(x == 0.25f && y == 0.75f);
+    expected_pointer_phase = -1;
+}
 int dm_ui_fe_drag_ok(void) { unexpected_host_call(__func__); return 0; }
 void dm_ui_drag_begin(int kind, float x, float y, float tolerance) { (void)kind; (void)x; (void)y; (void)tolerance; unexpected_host_call(__func__); }
 void dm_ui_drag_move(float x, float y) { (void)x; (void)y; unexpected_host_call(__func__); }
 void dm_ui_drag_end(void) { unexpected_host_call(__func__); }
 void dm_ui_drag_lift(float y) { (void)y; unexpected_host_call(__func__); }
-int dm_ui_item_at_now(float x, float y) { (void)x; (void)y; unexpected_host_call(__func__); return 0; }
-int dm_ui_drop_at_now(float x, float lifted, float finger) { (void)x; (void)lifted; (void)finger; unexpected_host_call(__func__); return 0; }
-int dm_ui_drop_bag(void) { unexpected_host_call(__func__); return 0; }
-int dm_ui_drop_point(float *x, float *y) { (void)x; (void)y; unexpected_host_call(__func__); return 0; }
-int dm_ui_origin_point(float *x, float *y) { (void)x; (void)y; unexpected_host_call(__func__); return 0; }
+int dm_ui_item_at_now(float x, float y) { if (bank) return kind; (void)x; (void)y; unexpected_host_call(__func__); return 0; }
+int dm_ui_display_pick_at_now(float x, float y) { return dm_ui_item_at_now(x,y); }
+int dm_ui_drop_at_now(float x, float lifted, float finger) { if (bank) return sell_drop ? 7 : drop_valid ? 5 : 3; (void)x; (void)lifted; (void)finger; unexpected_host_call(__func__); return 0; }
+int dm_ui_drop_bag(void) { return bag; }
+int dm_ui_drop_point(float *x, float *y) { if (bank) { *x=.75f; *y=.25f; return 1; } (void)x; (void)y; unexpected_host_call(__func__); return 0; }
+int dm_ui_origin_point(float *x, float *y) { if (bank) return 0; (void)x; (void)y; unexpected_host_call(__func__); return 0; }
 int dm_ui_bind_skill_hit(float *x, float *y) { (void)x; (void)y; unexpected_host_call(__func__); return 0; }
 void dm_ui_bind_begin(uint64_t key) { (void)key; unexpected_host_call(__func__); }
 void dm_ui_world_tap(float ux, float uy, float wx, float wy) {
@@ -108,8 +123,9 @@ void dm_ui_world_tap(float ux, float uy, float wx, float wy) {
 }
 void dm_ui_stack_take_at(float x, float y) { (void)x; (void)y; unexpected_host_call(__func__); }
 void dm_ui_stack_cube_at(float x, float y) { (void)x; (void)y; unexpected_host_call(__func__); }
-void dm_ui_shop_buy_at(float x, float y) { (void)x; (void)y; unexpected_host_call(__func__); }
-void dm_ui_tab_go(void) { unexpected_host_call(__func__); }
+void dm_ui_display_tap_at(float x, float y) { dm_ui_touch(2,x,y); }
+void dm_ui_shop_buy_at(float x, float y) { REQUIRE(x==.25f && y==.75f); ++buys; }
+void dm_ui_tab_go(void) { ++tabs; }
 void dm_ui_use_item(void) { unexpected_host_call(__func__); }
 void dm_ui_identify_hovered(void) { unexpected_host_call(__func__); }
 void dm_ui_long_press(void) { unexpected_host_call(__func__); }
@@ -118,7 +134,7 @@ void dm_stash_take(int n) { (void)n; unexpected_host_call(__func__); }
 void dm_hud_request_players(int n) { (void)n; unexpected_host_call(__func__); }
 void dm_belt_expand(int on) { (void)on; unexpected_host_call(__func__); }
 void dm_belt_use(int col, int row) { (void)col; (void)row; unexpected_host_call(__func__); }
-void dm_shop_sell_cursor(void) { unexpected_host_call(__func__); }
+void dm_shop_sell_cursor(void) { ++sells; }
 void dm_tp_request(void) { unexpected_host_call(__func__); }
 
 /* 观测真实桥发出的面板模式；不依赖链接器删除未用代码，不链接产品宿主。
@@ -198,7 +214,41 @@ static void test_idle_and_abi(void) {
     REQUIRE(a[DM_ANDROID_TOUCH_HUD + 16] == 0 && a[DM_ANDROID_TOUCH_HUD + 17] == 0);
 }
 
-/* The last two HUD values are the stick deflection the Java overlay draws the thumb from (TouchOverlay HUD+16 / HUD+17). */
+static void test_active_belt(void) {
+    fixture(0);
+    float draw[DM_ANDROID_TOUCH_DRAW_FLOATS];
+    uint32_t hp1 = 0x317068, mp5 = 0x35706d, rvl = 0x6c7672;
+    belt_fixture = (dm_hud_info){ .valid=1, .poisoned=1, .hp=23,.hp_max=43,.mp=11,.mp_max=37, .belt={2,1,0,4}, .belt_code={hp1,mp5,0,rvl} };
+    read_twice(draw);
+    REQUIRE(draw[DM_ANDROID_TOUCH_HUD+22]==1);
+    REQUIRE(draw[DM_ANDROID_TOUCH_HUD+8]==23 && draw[DM_ANDROID_TOUCH_HUD+9]==43);
+    REQUIRE(draw[DM_ANDROID_TOUCH_HUD+10]==11 && draw[DM_ANDROID_TOUCH_HUD+11]==37);
+    for (int i=0;i<4;i++) {
+        REQUIRE(draw[DM_ANDROID_TOUCH_HUD+3+i] == (float)belt_fixture.belt[i]);
+        REQUIRE((uint32_t)draw[DM_ANDROID_TOUCH_HUD+18+i] == belt_fixture.belt_code[i]);
+    }
+    // A poison transition alone must refresh the orb, even at identical HP.
+    belt_fixture.poisoned = 0;
+    read_twice(draw);
+    REQUIRE(draw[DM_ANDROID_TOUCH_HUD+22] == 0);
+    REQUIRE(draw[DM_ANDROID_TOUCH_HUD+8] == 23);
+    belt_fixture.hp = 19;
+    read_twice(draw);
+    REQUIRE(draw[DM_ANDROID_TOUCH_HUD+22] == 0);
+    belt_fixture.poisoned = 1;
+    read_twice(draw);
+    REQUIRE(draw[DM_ANDROID_TOUCH_HUD+22] == 1);
+    // Swap at equal count, then consume the last item. Neither may leave stale art.
+    belt_fixture.belt_code[1]=hp1;
+    read_twice(draw);
+    REQUIRE((uint32_t)draw[DM_ANDROID_TOUCH_HUD+19] == hp1);
+    belt_fixture=(dm_hud_info){0};
+    read_twice(draw);
+    REQUIRE(draw[DM_ANDROID_TOUCH_HUD+22] == 0);
+    for (int i=0;i<4;i++) REQUIRE(draw[DM_ANDROID_TOUCH_HUD+18+i] == 0);
+}
+
+/* HUD values 16 and 17 are the stick deflection the Java overlay draws the thumb from (TouchOverlay HUD+16 / HUD+17). */
 static void test_stick_deflection(void) {
     fixture(0); float a[DM_ANDROID_TOUCH_DRAW_FLOATS];
     const float x = tc.layout.joy_x, y = tc.layout.joy_y, r = tc.layout.joy_radius;
@@ -468,13 +518,120 @@ static void test_android_world_tap_fullscreen(void) {
     REQUIRE(fabsf(map_wx - 600.0f / 1000) < 1e-5f && fabsf(map_wy - 400.0f / 500) < 1e-5f);
 }
 
+static int backs;
+void dm_ui_key_pulse(uint64_t mask, int frames) {
+    REQUIRE(mask == DM_BTN_B && frames == 4);
+    ++backs;
+}
+
+static void test_glasses_cursor(void) {
+    fixture(1);
+    uint64_t panel = dm_android_panel_token();
+    REQUIRE(panel != 0);
+    dm_android_display_back(panel);
+    REQUIRE(backs == 1);
+    dm_android_display_back(panel + 1);
+    REQUIRE(backs == 1);
+    expected_pointer_phase = 0;
+    dm_android_display_pointer(panel, 0, 0.25f, 0.75f);
+    REQUIRE(expected_pointer_phase == -1);
+    expected_pointer_phase = 2;
+    dm_android_display_pointer(panel, 2, 0.25f, 0.75f);
+    REQUIRE(expected_pointer_phase == -1);
+    expected_pointer_phase = 3;
+    dm_android_display_pointer(panel + 1, 2, 0.25f, 0.75f);
+    REQUIRE(expected_pointer_phase == -1);
+    fixture(0);
+    dm_android_display_back(panel);
+    REQUIRE(backs == 1);
+    REQUIRE(dm_android_panel_token() == 0);
+    expected_pointer_phase = 3;
+    dm_android_display_pointer(panel, 0, 0.25f, 0.75f);
+    REQUIRE(expected_pointer_phase == -1);
+}
+
+static void stash_event(int phase, float x, float y) {
+    dm_android_display_pointer(dm_android_panel_token(),phase,x,y);
+}
+static void stash_begin(int drag) {
+    fixture(1);
+    stash = (display_stash){0};
+    bank = 1; holding = 0; drop_valid = 1;
+    stash_event(0,.25f,.75f);
+    stash_event(drag ? 1 : 2,drag ? .5f : .25f,.75f);
+    REQUIRE(queue_sample() & DM_BTN_A);
+    REQUIRE(stash.owned && tc.pointer_x==200 && tc.pointer_y==281.25f);
+}
+static void stash_held(void) {
+    holding = 1;
+    for (int i=0; i<7; i++) queue_sample();
+    REQUIRE(!tc.pulse_button && stash.owned);
+}
+static void test_glasses_stash(void) {
+    stash_begin(1); stash_held();
+    REQUIRE(tc.pointer_x == 400);
+    stash_event(2,.75f,.25f);
+    REQUIRE(queue_sample() & DM_BTN_A);
+    REQUIRE(tc.pointer_x==600 && tc.pointer_y==93.75f && !stash.owned);
+    stash_begin(0); stash_held();
+    stash_event(4,.75f,.25f);
+    REQUIRE(!(queue_sample() & DM_BTN_A) && tc.pointer_x==600);
+    stash_event(0,.75f,.25f); stash_event(2,.75f,.25f);
+    REQUIRE(queue_sample() & DM_BTN_A);
+    REQUIRE(tc.pointer_x==600 && tc.pointer_y==93.75f);
+    stash_begin(0); stash_held();
+    stash_event(4,.75f,.25f); dm_android_display_back(dm_android_panel_token());
+    REQUIRE(queue_sample() & DM_BTN_A);
+    REQUIRE(tc.pointer_x==200 && tc.pointer_y==281.25f && !stash.owned);
+    stash_begin(1); stash_held(); drop_valid = 0;
+    stash_event(2,.75f,.25f);
+    uint64_t b = queue_sample();
+    REQUIRE((b & DM_BTN_A) && !(b & DM_BTN_Y));
+    REQUIRE(tc.pointer_x==200 && tc.pointer_y==281.25f);
+    stash_begin(1);
+    stash_event(2,.75f,.25f);
+    for (int i=0;i<10;i++) queue_sample();
+    test_clock_ns += UINT64_C(2000000000);
+    REQUIRE(!(queue_sample() & DM_BTN_A) && !stash.owned);
+    stash_begin(1); stash_held();
+    expected_pointer_phase = 3;
+    dm_android_display_pointer(epoch+1,2,.75f,.25f);
+    REQUIRE(!stash.owned && !(queue_sample() & DM_BTN_A));
+    bank = holding = 0;
+}
+
+static void test_glasses_vendor(void) {
+    fixture(1);
+    bank=DM_PS_BANK; holding=0; kind=2;
+    stash_event(0,.25f,.75f); stash_event(2,.25f,.75f); queue_sample();
+    REQUIRE(tabs==1);
+    bank=DM_PS_VENDOR; kind=7; drop_valid=1;
+    for (int i=0; i<3; ++i) {
+        bag = i!=1;
+        stash_event(0,.25f,.75f); stash_event(1,.55f,.75f); queue_sample();
+        REQUIRE(stash.shelf && !buys);
+        if (!i) dm_android_display_back(dm_android_panel_token());
+        stash_event(2,.75f,.75f); queue_sample(); queue_sample();
+        REQUIRE(buys==(i==2) && !stash.shelf);
+    }
+    kind=1;
+    stash_begin(1); bank=DM_PS_VENDOR; stash_held(); sell_drop=1;
+    stash_event(2,.75f,.25f); queue_sample(); queue_sample();
+    REQUIRE(sells==1);
+    sell_drop=0; bank=holding=0;
+}
+
 static void run_case(const char *name, void (*body)(void)) {
     case_name = name; body(); ++cases; printf("PASS %s\n", name);
 }
 
 int main(void) {
     puts("SCOPE native_layout_and_input_bridge; no_Java_Canvas_no_guest_no_save_access");
-    run_case("idle_185_abi", test_idle_and_abi);
+    run_case("glasses_vendor_and_tabs", test_glasses_vendor);
+    run_case("glasses_stash_drag_place_cancel_and_stale", test_glasses_stash);
+    run_case("glasses_cursor_panel_and_stale_actions", test_glasses_cursor);
+    run_case("idle_190_abi", test_idle_and_abi);
+    run_case("active_belt", test_active_belt);
     run_case("stick_deflection", test_stick_deflection);
     run_case("press_release_multitouch", test_press_release_and_multitouch);
     run_case("slide_cancelled_finger", test_slide_cancel);

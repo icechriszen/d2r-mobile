@@ -107,7 +107,7 @@ void ds_platform_paste(void (*complete)(char *)){
 #if TARGET_OS_IPHONE
 static UIAlertController *startupProgress;
 static UIViewController *presenter(void){
-    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes)if([scene isKindOfClass:UIWindowScene.class])
+    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes)if([scene isKindOfClass:UIWindowScene.class] && [scene.session.role isEqualToString:UIWindowSceneSessionRoleApplication])
         for(UIWindow *w in ((UIWindowScene *)scene).windows)if(w.isKeyWindow){UIViewController *v=w.rootViewController;while(v.presentedViewController)v=v.presentedViewController;return v;}
     return nil;
 }

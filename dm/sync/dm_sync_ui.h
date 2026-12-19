@@ -15,6 +15,12 @@ void dm_sync_ui_changed(void);
 void dm_sync_ui_tick(void);
 void dm_sync_ui_close(void);
 int dm_sync_ui_active(void);
+// Local subpage of Custom. Shares the options modal, never a sync operation.
+int dm_sync_ui_display_open(void);
+int dm_sync_ui_display_active(void);
+void dm_display_page_open(void);
+int dm_display_slider(uint64_t root,int x,int y,int phase);
+int dm_sync_ui_close_pointer(int phase, int hit);
 void dm_sync_ui_action(const char *action);
 void dm_sync_ui_select(int delta);
 const ds_ui_view *dm_sync_ui_view(void);

@@ -74,9 +74,15 @@ uint64_t dm_sync_ui_filter(uint64_t buttons,int32_t *lx,int32_t *ly,int32_t *rx,
     }
     was=0;previous=0;axis=0;eaten&=buttons;return buttons&~eaten;
 }
+#include "dm_display_page.inc"
 void dm_sync_ui_on_message(const char *cat,const char *act,const char *arg){
     if(!cat||!act||!arg||strcmp(cat,"PanelManager")||strcmp(act,"ClosePanel"))return;
     if(!strcmp(arg,"TouchCS_Back")){dm_sync_ui_action("back");return;}
+    if(dm_sync_ui_display_active()){
+        if(!strncmp(arg,"TouchCS_XRButton",16) && arg[16]>='0' && arg[16]<='5' && !arg[17])
+            display_button(arg[16]-'0');
+        return;
+    }
     if(!strncmp(arg,"TouchCS_Action",14)){
         int index=atoi(arg+14);const ds_ui_view *v=dm_sync_ui_view();if(index>=0&&index<v->count&&v->page==rendered_page&&v->generation==rendered_generation&&v->buttons[index].enabled&&!strcmp(rendered_actions[index],v->buttons[index].action)){
             char a[64];snprintf(a,sizeof a,"%s",rendered_actions[index]);dm_sync_ui_action(a);}
@@ -85,6 +91,7 @@ void dm_sync_ui_on_message(const char *cat,const char *act,const char *arg){
 void dm_sync_ui_pump(uint64_t root){
     if(!root||!base()||dm_ui_unstable())return;atomic_store(&ready,1);dm_sync_ui_tick();
     uint64_t p=dm_ui_top(root,"VideoOptionsPanel"),w=p?find(p,"TouchCS_Modal",0):0;
+    if(p&&*(uint8_t*)(p+0x50))text(find(p,"TouchCS_XREntry",0),display_status());
     if(p&&*(uint8_t*)(p+0x50))text(find(p,"TouchCS_EntryStatus",0),dm_sync_ui_status_text());
     const char *notice=dm_sync_ui_notice();static dm_wref notice_refs[3];int placed=0;
     const char *parents[]={"HUDPanel","MainMenuPanel","CharacterSelectPanel"};
@@ -100,6 +107,18 @@ void dm_sync_ui_pump(uint64_t root){
     }
     missing_frames=0;ui_show_ours(w,active);if(!active)return;
     uint64_t ev=atomic_exchange(&pad_events,0);int k=pop_key();
+    uint64_t body_xr=find(w,"TouchCS_XR",0);
+    int display=dm_sync_ui_display_active();
+    ui_show_ours(body_xr,display);
+    ui_show_ours(find(w,"TouchCS_ListBox",0),!display);
+    ui_show_ours(find(w,"TouchCS_ScrollController",0),!display);
+    if(display){
+        ui_show_ours(find(w,"TouchCS_Legend",0),0);
+        ui_show_ours(find(w,"TouchCS_KeyboardHint",0),0);
+        if (!body_xr) { dm_sync_ui_close(); ui_show_ours(w,0); return; }
+        display_render(w,body_xr,ev,k);
+        return;
+    }
     if((ev&DM_BTN_B)||k==1)dm_sync_ui_action("back");
     else if((ev&DM_BTN_A)||k==2)dm_sync_ui_action("activate");
     else if((ev&DM_BTN_UP)||k==3)dm_sync_ui_select(-2);

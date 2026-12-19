@@ -422,14 +422,29 @@ JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeRefresh(JNIEnv *e
     (void)env; (void)cls;
     front_android_set_refresh(hz);
 }
-JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSurface(JNIEnv *env, jclass cls, jobject surface, jint w, jint h) {
-    (void)cls;
+static void set_surface(JNIEnv *env, jobject surface, jint w, jint h, int external) {
     ANativeWindow *old = g_win;
     g_win = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
-    dm_android_vk_set_window(g_win);
+    extern void nvn_android_external(int);
+    nvn_android_external(external && g_win != NULL);
+    if (external) dm_android_vk_set_external_window(g_win);
+    else dm_android_vk_set_window(g_win);
     front_android_set_window(g_win, w, h);
     if (old) ANativeWindow_release(old);
     LOG("前端：画面 %s %dx%d", g_win ? "就绪" : "收回", w, h);
+}
+
+JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSurface(JNIEnv *env, jclass cls, jobject surface, jint w, jint h) {
+    (void)cls;
+    set_surface(env, surface, w, h, 0);
+}
+JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeExternalSurface(JNIEnv *env, jclass cls, jobject surface, jint w, jint h) {
+    (void)cls;
+    set_surface(env, surface, w, h, 1);
+}
+JNIEXPORT jboolean JNICALL Java_com_xiaoboluo_d2r_GamePresentation_nativeOutputFailed(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return dm_android_vk_external_failed() ? JNI_TRUE : JNI_FALSE;
 }
 
 // 触点：Java 按手指槽号（最小空槽，抬起前不变）交整组归一化坐标，n = 0 = 全抬起

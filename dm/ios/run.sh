@@ -11,6 +11,12 @@ source tools/devlock.sh
 source tools/asc_env.sh
 source tools/local_env.sh   # 本机设备配置（不进仓，见 local.env.example）；出包不需要设备号，装机 / 启动时才核 | Local device configuration (not committed, see local.env.example); packaging does not need a device ID, it is only checked at install / launch
 D=${DM_DEVICE:-}; B=${DM_BUNDLE_ID:?先在本机配置里设 DM_BUNDLE_ID（App 包名，见 dm/ios/local.env.example）}
+if [ "${DM_XREAL_PROBE:-0}" = 1 ]; then
+  if [[ "$B" != *.xreal.test ]] || [ "${DM_FREE_ACCOUNT:-0}" != 1 ] || [ "${DM_IOS_M3:-0}" = 1 ]; then
+    echo "DM_XREAL_PROBE requires a dedicated bundle ID ending in .xreal.test and DM_FREE_ACCOUNT=1 with the default graphics build." >&2
+    exit 1
+  fi
+fi
 R=${DM_ROOT:-$HOME/dm-work}/run/ios; mkdir -p "$R/out"
 DD=${DM_IOS_DD:-$R/dd}
 APP=$DD/Build/Products/Release-iphoneos/DmIOS.app
@@ -102,6 +108,7 @@ if [ "$1" = build ]; then
     python3 tools/project_m3.py $SPEC project_m3.yml $FREE || { rm -f project_free.yml; t "🔴 DM_IOS_M3：旧接口版的工程描述没生成（见上）"; exit 1; }
     SPEC=project_m3.yml
   fi
+  if [ "${DM_XREAL_PROBE:-0}" = 1 ]; then SPEC=xreal_probe.yml; fi
   if [ $SPEC = project.yml ]; then
   xcodegen generate -q >/dev/null || { t "🔴 xcodegen 失败"; exit 1; }
   else

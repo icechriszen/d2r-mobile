@@ -71,6 +71,9 @@ int main(int argc,char **argv){
         for(char *step=strtok_r(script,",",&next);step;step=strtok_r(NULL,",",&next)){
             if(!strcmp(step,"open"))dm_sync_ui_open();else if(!strcmp(step,"wait"))dm_r2_wait(90);
             else if(!strcmp(step,"down"))dm_sync_ui_select(1);else if(!strcmp(step,"up"))dm_sync_ui_select(-1);
+            else if(!strcmp(step,"closeDown"))dm_sync_ui_close_pointer(1,1);
+            else if(!strcmp(step,"closeUp"))dm_sync_ui_close_pointer(2,1);
+            else if(!strcmp(step,"closeAway"))dm_sync_ui_close_pointer(2,0);
             else if(strcmp(step,"tick"))dm_sync_ui_action(step);
             dm_sync_ui_tick();cJSON_AddItemToArray(views,ui_view());
         }

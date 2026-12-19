@@ -90,7 +90,14 @@ static void init_locked(void) {
     dm_tc_enable_targets(&tc, dm_tc_nav_mask(nav_pad()));   /* 开局读取期间也是面板态，同样不出圆钮 | loading at game start is panel state too, no buttons either */
     ready = 1;
 }
+typedef struct {
+    float ox, oy, x, y, from_x, from_y;
+    int down, queued, drag, owned, target, returning, shelf;
+    double pick_deadline;
+} display_stash;
+static display_stash stash;
 static void cancel_locked(void) {
+    stash = (display_stash){0};
     dm_tc_cancel_all(&tc);
     if (ui_drag) dm_ui_drag_end();
     ui_drag = 0;
@@ -307,6 +314,88 @@ static void point_tick(double now) {
         } else if (now>skill_add_at+1 || !points.tree_open) skill_add_at=0;
     }
 }
+// The UI thread only posts coordinates. Classification, pickup and placement
+// run on the game thread. Keep the source until a valid drop or cancellation.
+static void stash_cancel(void) {
+    if (stash.owned) {
+        stash.down = stash.queued = 0;
+        stash.returning = stash.target = 1;
+    } else stash = (display_stash){0};
+}
+
+static void display_stash_step(void) {
+    if (!stash.queued && !stash.owned && !stash.target) return;
+    if (frontend || !tc.navigation_mode || !(dm_ui_panel_state() & (DM_PS_BANK | DM_PS_CUBE | DM_PS_VENDOR))) {
+        stash = (display_stash){0};
+        return;
+    }
+    double now = now_ns()/1e9;
+    if (stash.queued) {
+        stash.queued = 0;
+        if (stash.shelf) {
+            if (!stash.down) {
+                if (!tc.holding && (dm_ui_panel_state() & DM_PS_VENDOR) &&
+                        dm_ui_drop_at_now(stash.x,stash.y,stash.y)==5 && dm_ui_drop_bag())
+                    dm_ui_shop_buy_at(stash.ox,stash.oy);
+                stash = (display_stash){0};
+            }
+            return;
+        }
+        if (stash.owned || tc.holding) {
+            stash.target = !stash.down;
+        } else {
+            int kind = dm_ui_display_pick_at_now(stash.ox, stash.oy);
+            if (kind == 1 && !dm_ui_targeting()) {
+                if (tc.pulse_button || dm_cursor_pending()) return;
+                stash.from_x = stash.ox; stash.from_y = stash.oy;
+                dm_tc_pointer_press(&tc, stash.ox*width, stash.oy*height, DM_BTN_A);
+                stash.pick_deadline = now + 1.5;
+                stash.owned = 1;
+                stash.target = stash.drag && !stash.down;
+            } else if (kind == 7 && stash.drag && (dm_ui_panel_state() & DM_PS_VENDOR)) {
+                stash.shelf = 1;
+                stash.queued = !stash.down;
+            } else if (!stash.drag && kind == 2) {
+                dm_ui_tab_go();
+            } else if (!stash.drag && kind != 6 && kind != 10) {
+                dm_ui_touch(0, stash.ox, stash.oy);
+                dm_ui_touch(2, stash.ox, stash.oy);
+            }
+        }
+    }
+    if (!stash.owned && !stash.target) return;
+    if (!tc.holding) {
+        // Empty source or pickup rejected. Never press A on the destination.
+        if (now > stash.pick_deadline && !tc.pulse_button && !dm_cursor_pending())
+            stash = (display_stash){0};
+        return;
+    }
+    if (tc.pulse_button || dm_cursor_pending()) return;
+    if (stash.target) {
+        float x, y;
+        // No finger offset on glasses. A background drop must never emit Y.
+        int drop = stash.returning ? 0 : dm_ui_drop_at_now(stash.x,stash.y,stash.y);
+        if (drop == 7 && stash.drag && (dm_ui_panel_state() & DM_PS_VENDOR)) {
+            dm_shop_sell_cursor();
+            stash.returning = 1;
+            return;
+        }
+        if (drop == 5 &&
+                dm_ui_drop_point(&x,&y)) {
+            dm_tc_pointer_press(&tc, x*width, y*height, DM_BTN_A);
+        } else if (stash.owned) {
+            x = stash.from_x; y = stash.from_y;
+            dm_ui_origin_point(&x,&y);
+            dm_tc_pointer_press(&tc, x*width, y*height, DM_BTN_A);
+        }
+        stash = (display_stash){0};
+    } else {
+        tc.pointer_valid = 1;
+        tc.pointer_x = stash.x*width;
+        tc.pointer_y = stash.y*height;
+    }
+}
+
 void dm_android_touch_step(uint64_t guest_now, uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
     (void)guest_now;
     /* 高价值掉落震动（#289，同 iOS front_ios.m tickTouchControls）：每帧取走待震的最高一档交给 Java。放在拿触屏锁之前：
@@ -362,6 +451,7 @@ void dm_android_touch_step(uint64_t guest_now, uint64_t *buttons, int32_t *lx, i
         pthread_mutex_unlock(&lock); return;
     }
     sync_host();
+    display_stash_step();
     if (map_world_pending) {
         int result=dm_world_tap_result(map_world_seq);
         if (result>=0) { map_world_pending=0; if (!result && !tc.navigation_mode) dm_ui_map_full(1); }
@@ -459,13 +549,63 @@ void dm_android_touch_step(uint64_t guest_now, uint64_t *buttons, int32_t *lx, i
     if (!tc.pulse_button && dm_tc_pulse_pending(&tc) && resume_sample && sample >= resume_sample) { dm_tc_pulse_resume(&tc); resume_sample = 0; }
     if (tc.pointer_valid) dm_cursor_set_screen(tc.pointer_x,tc.pointer_y,width,height); else dm_cursor_clear();
     int active = 0; for (int i=0;i<DM_TC_MAX_TOUCH;++i) active |= tc.finger[i].active;
-    dm_ui_hand_idle(!active && !tc.pulse_button && !dm_tc_pulse_pending(&tc) && !dm_cursor_pending() && !dm_ui_touch_active());
+    dm_ui_hand_idle(!stash.owned && !active && !tc.pulse_button && !dm_tc_pulse_pending(&tc) && !dm_cursor_pending() && !dm_ui_touch_active());
     *buttons |= tc.buttons;
     for (int i=0;i<DM_TC_MAX_TOUCH;++i) *buttons |= latched[i];
     if (!*lx && !*ly) { *lx = tc.lx; *ly = tc.ly; }
     if (!*rx && !*ry) { *rx = tc.rx; *ry = tc.ry; }
     pthread_mutex_unlock(&lock);
 }
+uint64_t dm_android_panel_token(void) {
+    pthread_mutex_lock(&lock);
+    uint64_t result = frontend || tc.navigation_mode ? epoch : 0;
+    pthread_mutex_unlock(&lock);
+    return result;
+}
+
+// Treat Back as one UI action, never as the combat skill bound to B.
+void dm_android_display_back(uint64_t panel) {
+    pthread_mutex_lock(&lock);
+    if (panel && panel == epoch && (frontend || tc.navigation_mode) &&
+            focused && !controller_mode && !dm_padmode_busy()) {
+        if (stash.owned || stash.target || stash.queued || stash.shelf || stash.down) stash_cancel();
+        else dm_ui_key_pulse(DM_BTN_B, 4);
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+// The phone's hidden navigation buttons must never intercept a click on an
+// external panel. Deliver it directly to the guest UI at the cursor position.
+void dm_android_display_pointer(uint64_t panel, int phase, float x, float y) {
+    pthread_mutex_lock(&lock);
+    if (!(frontend || tc.navigation_mode) || epoch != panel ||
+            !focused || controller_mode || dm_padmode_busy() || !isfinite(x) || !isfinite(y)) {
+        stash = (display_stash){0};
+        dm_ui_touch(3, 0, 0);
+    } else if (phase == 3) {
+        stash_cancel();
+        dm_ui_touch(3, 0, 0);
+    } else if (!frontend && (dm_ui_panel_state() & (DM_PS_BANK | DM_PS_CUBE | DM_PS_VENDOR))) {
+        if (phase == 0 && !stash.queued && !stash.target) {
+            stash.ox = stash.x = x; stash.oy = stash.y = y;
+            stash.down = 1; stash.drag = 0;
+        } else if (phase == 4 && stash.owned && !stash.target) {
+            stash.x = x; stash.y = y;
+        } else if (stash.down && (phase == 1 || phase == 2)) {
+            stash.x = x; stash.y = y;
+            if (phase == 1) {
+                if (!stash.drag) stash.queued = 1;
+                stash.drag = 1;
+            }
+            else { stash.down = 0; stash.queued = 1; }
+        }
+    } else if (phase >= 0 && phase <= 2) {
+        if (phase == 2 && !frontend) dm_ui_display_tap_at(x,y);
+        else dm_ui_touch(phase, x, y);
+    }
+    pthread_mutex_unlock(&lock);
+}
+
 void dm_android_touch_layout(float out[DM_ANDROID_TOUCH_DRAW_FLOATS]) {
     pthread_mutex_lock(&lock); init_locked();
     memset(out,0,sizeof(float)*DM_ANDROID_TOUCH_DRAW_FLOATS);
@@ -509,8 +649,12 @@ void dm_android_touch_layout(float out[DM_ANDROID_TOUCH_DRAW_FLOATS]) {
     float *hud=out+DM_ANDROID_TOUCH_HUD;
     hud[0]=!frontend && dm_hud_bar_visible(&h,tc.navigation_mode && !dm_tc_scene_dialog_only(&scene),hud_blocked>0);
     hud[1]=h.level; hud[2]=h.exp_permille;
-    for (int i=0;i<4;++i) hud[3+i]=h.belt[i];
+    for (int i=0;i<4;++i) {
+        hud[3+i]=h.belt[i];
+        hud[18+i]=(float)h.belt_code[i];
+    }
     hud[7]=h.players; hud[8]=h.hp; hud[9]=h.hp_max; hud[10]=h.mp; hud[11]=h.mp_max;
+    hud[22]=h.poisoned;
     hud[12]=h.points; hud[13]=h.quest_unread; hud[14]=h.dead; hud[15]=tc.map_cancel_active;
     hud[16]=tc.lx; hud[17]=tc.ly;   /* 摇杆推量（−32767..32767），画摇杆头用，同 iOS DmTouchOverlay | stick deflection (−32767..32767) for drawing the thumb, as iOS DmTouchOverlay */
     pthread_mutex_unlock(&lock);

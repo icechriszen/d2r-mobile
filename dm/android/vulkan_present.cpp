@@ -44,6 +44,8 @@ std::mutex window_mutex;std::condition_variable window_cv;
 // Serialize Vulkan callers separately; never hold the UI window lock across GPU waits.
 std::mutex render_mutex;
 ANativeWindow *desired=nullptr,*active=nullptr;uint64_t generation=0,active_generation=0;
+bool desired_external = false, active_external = false;
+std::atomic<uint64_t> failed_external_generation{0};
 VkInstance instance;VkPhysicalDevice physical;VkDevice device;VkQueue queue;uint32_t family;
 // Optional per-app diagnostics. The validation library is only bundled in local
 // debug APKs; ordinary installs do not enable a layer or change driver settings.
@@ -134,6 +136,7 @@ void cleanup_initialization(){
 // setting allow 120. A 120 Hz vote keeps the 60 fps present pacing (nvn_pace_hz), but a frame that misses 16.7 ms stays on
 // screen for 25 ms instead of 33.3. Marker gfx-frame-rate = N (Hz; 0 = no vote).
 float frame_rate_vote=120;
+bool explicit_vote=false;
 // 按游戏输出尺寸出图：窗口缓冲设成游戏输出的尺寸（2000×900），由显示硬件放大到屏幕，呈现端只做 1:1 拷贝，不再每帧清屏、
 // 用 GPU 按最近邻放大到 2712×1220。分辨率不变，最后一步放大从 GPU 移到显示控制器（滤波也更平滑）。标记 gfx-present-native = 0 关。
 // Present at the game's output size: the window's buffers take the game's output size (2000x900) and the display hardware
@@ -148,12 +151,14 @@ bool present_native=true;
 int native_w=0,native_h=0;
 int create_surface(){
     destroy_swap();native_w=native_h=0;
-    {std::lock_guard<std::mutex> lock(window_mutex);if(!desired)return VK_NOT_READY;active=desired;ANativeWindow_acquire(active);active_generation=generation;}
+    {std::lock_guard<std::mutex> lock(window_mutex);if(!desired)return VK_NOT_READY;active=desired;ANativeWindow_acquire(active);active_generation=generation;active_external=desired_external;}
     if(frame_rate_vote>0){
         // 运行时查询API，系统拒绝投票不会中止Vulkan初始化。 | Resolve the API at runtime; a refused vote does not abort Vulkan initialization.
         static auto set_rate=[]{void *lib=dlopen("libnativewindow.so",RTLD_NOW);return reinterpret_cast<int32_t(*)(ANativeWindow*,float,int8_t)>(lib?dlsym(lib,"ANativeWindow_setFrameRate"):nullptr);}();
-        int fr=set_rate?set_rate(active,frame_rate_vote,ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT):-1;
-        vlog("Frame rate vote %.0f Hz result=%d (marker gfx-frame-rate; display request, not FPS)",double(frame_rate_vote),fr);
+        // Ask a compatible external display for 60 Hz, without changing its physical mode.
+        const float vote = active_external && !explicit_vote ? 60.f : frame_rate_vote;
+        int fr=set_rate?set_rate(active,vote,ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT):-1;
+        vlog("Frame rate vote %.0f Hz result=%d (marker gfx-frame-rate; display request, not FPS)",double(vote),fr);
     }
     VkAndroidSurfaceCreateInfoKHR ci{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};ci.window=active;
     VkResult r=vkCreateAndroidSurfaceKHR(instance,&ci,nullptr,&surface);if(r)return r;
@@ -223,7 +228,7 @@ void membench(){
 int has_window(void*){std::lock_guard<std::mutex> l(window_mutex);return desired!=nullptr;}
 void wait_window(){std::unique_lock<std::mutex> lock(window_mutex);window_cv.wait(lock,[]{return desired!=nullptr;});}
 bool window_changed(){std::lock_guard<std::mutex> lock(window_mutex);return !desired||generation!=active_generation;}
-void wait_window_change(uint64_t bad){std::unique_lock<std::mutex> lock(window_mutex);window_cv.wait(lock,[bad]{return generation!=bad;});}
+void wait_window_change(uint64_t bad){if(active_external)failed_external_generation.store(bad);std::unique_lock<std::mutex> lock(window_mutex);window_cv.wait(lock,[bad]{return generation!=bad;});}
 void wait_resize(){std::unique_lock<std::mutex> lock(window_mutex);window_cv.wait_for(lock,std::chrono::milliseconds(16),[]{return generation!=active_generation;});}
 int present(void*,void*,VkImage source,VkFormat source_format,uint32_t width,uint32_t height,const int32_t crop[4],int32_t){
     std::lock_guard<std::mutex> render_lock(render_mutex);
@@ -254,6 +259,12 @@ int present(void*,void*,VkImage source,VkFormat source_format,uint32_t width,uin
         r=VkResult(create_surface());
         if(r==VK_NOT_READY)continue;
         if(r==VK_ERROR_SURFACE_LOST_KHR){uint64_t bad=active_generation;destroy_swap();wait_window_change(bad);continue;}
+        if (r && active_external && r != VK_ERROR_DEVICE_LOST) {
+            uint64_t bad = active_generation;
+            destroy_swap();
+            wait_window_change(bad);
+            continue;
+        }
         if(r)return r;swap_dirty=true;
     }
     if(swap_dirty){
@@ -261,6 +272,12 @@ int present(void*,void*,VkImage source,VkFormat source_format,uint32_t width,uin
         r=VkResult(create_swap());
         if(r==VK_NOT_READY||r==VK_ERROR_OUT_OF_DATE_KHR){wait_resize();continue;}
         if(r==VK_ERROR_SURFACE_LOST_KHR){uint64_t bad=active_generation;destroy_swap();wait_window_change(bad);continue;}
+        if (r && active_external && r != VK_ERROR_DEVICE_LOST) {
+            uint64_t bad = active_generation;
+            destroy_swap();
+            wait_window_change(bad);
+            continue;
+        }
         if(r)return r;swap_dirty=false;
     }
     VkFormatProperties dp;vkGetPhysicalDeviceFormatProperties(physical,swap_format,&dp);if(!(dp.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_DST_BIT))return VK_ERROR_FORMAT_NOT_SUPPORTED;
@@ -334,7 +351,23 @@ int present(void*,void*,VkImage source,VkFormat source_format,uint32_t width,uin
     }
 }
 }
-extern "C" void dm_android_vk_set_window(ANativeWindow *window){if(window)ANativeWindow_acquire(window);{std::lock_guard<std::mutex> l(window_mutex);if(desired)ANativeWindow_release(desired);desired=window;++generation;}window_cv.notify_all();}
+static void set_target(ANativeWindow *window, bool external) {
+    if (window) ANativeWindow_acquire(window);
+    {
+        std::lock_guard<std::mutex> lock(window_mutex);
+        if (desired) ANativeWindow_release(desired);
+        desired = window;
+        desired_external = external;
+        ++generation;
+    }
+    window_cv.notify_all();
+}
+extern "C" void dm_android_vk_set_window(ANativeWindow *window) { set_target(window, false); }
+extern "C" void dm_android_vk_set_external_window(ANativeWindow *window) { set_target(window, true); }
+extern "C" int dm_android_vk_external_failed() {
+    std::lock_guard<std::mutex> lock(window_mutex);
+    return desired_external && failed_external_generation.load() == generation;
+}
 extern "C" int dm_android_vk_has_window(){return has_window(nullptr);}
 extern "C" int dm_android_vk_initialize(const char *path,char *error,size_t bytes){
     if(path){std::string dir=path;size_t cut=dir.find_last_of('/');if(FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-present-native").c_str(),"rb")){present_native=fgetc(m)!='0';fclose(m);}
@@ -343,8 +376,8 @@ extern "C" int dm_android_vk_initialize(const char *path,char *error,size_t byte
     auto fail=[&](const char *what,VkResult r)->int{if(error&&bytes)snprintf(error,bytes,"%s: VkResult %d",what,int(r));if(!ready)cleanup_initialization();return int(r?r:VK_ERROR_INITIALIZATION_FAILED);};
     if(ready||!path||!*path)return fail("Initialization requires an external shader directory and an uninitialized renderer",VK_ERROR_INITIALIZATION_FAILED);
     // 每次初始化从缺省的 120 Hz 重新读标记。 | Each initialization starts again from the 120 Hz default before the marker.
-    frame_rate_vote=120;
-    {std::string dir=path;size_t cut=dir.find_last_of('/');if(FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-frame-rate").c_str(),"rb")){float v=0;frame_rate_vote=fscanf(m,"%f",&v)==1 && v>=0 && v<=240?v:0;fclose(m);}}
+    frame_rate_vote=120; explicit_vote=false;
+    {std::string dir=path;size_t cut=dir.find_last_of('/');if(FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-frame-rate").c_str(),"rb")){float v=0;explicit_vote=true;frame_rate_vote=fscanf(m,"%f",&v)==1 && v>=0 && v<=240?v:0;fclose(m);}}
 
     VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};ai.pApplicationName="dm-android";ai.apiVersion=VK_API_VERSION_1_1;
     std::vector<const char*> ext={VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};

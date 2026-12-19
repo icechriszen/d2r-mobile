@@ -54,6 +54,7 @@ import java.util.Set;
 public class DmActivity extends Activity implements SurfaceHolder.Callback, DisplayManager.DisplayListener {
     static native int nativeStart(String filesDir, String extDir, String romfsSrc, String lang);
     static native void nativeSurface(Object surface, int w, int h);
+    static native void nativeExternalSurface(Object surface, int w, int h);
     static native void nativeRefresh(float hz);
     static native void nativeGrowthDisplay(boolean external, int width, int height);
     static native void nativeTouch(int n, int[] ids, float[] xs, float[] ys);
@@ -88,6 +89,127 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     private AlertDialog inputDialog;
 
     private SurfaceView view;
+    private View phoneMask;
+    private GamePresentation glasses;
+    private boolean glassesGesture;
+    int surfaceWidth() { return view.getWidth(); }
+    int surfaceHeight() { return view.getHeight(); }
+    private int rejectedDisplay = -1;
+
+    boolean ownsPresentation(GamePresentation window) { return glasses == window; }
+
+    void routeToGlasses(GamePresentation window, android.view.Surface surface) {
+        if (ownsPresentation(window)) {
+            releaseTouches();
+            nativeExternalSurface(surface, view.getWidth(), view.getHeight());
+            updateRefresh();
+        }
+    }
+
+    void glassesFirstFrame(GamePresentation window) {
+        if (!ownsPresentation(window)) return;
+        releaseTouches();
+        android.util.Log.i("dm", "External output received its first frame, display " + window.getDisplay().getDisplayId());
+        phoneMask.setVisibility(View.VISIBLE);
+        touchOverlay.setExternalFrame(true);
+        publishDisplay(window.getDisplay().getDisplayId());
+        updateCameraViews();
+    }
+
+    void externalFailed(GamePresentation window) {
+        if (!ownsPresentation(window)) return;
+        rejectedDisplay = window.getDisplay().getDisplayId();
+        closeGlasses();
+    }
+
+    private void closeGlasses() {
+        GamePresentation old = glasses;
+        if (old == null) return;
+        glasses = null;
+        android.util.Log.i("dm", "Restoring local output from display " + old.getDisplay().getDisplayId());
+        old.detach();
+        touchOverlay.setExternalFrame(false);
+        publishDisplay(attachedId);
+        phoneMask.setVisibility(View.GONE);
+        updateCameraViews();
+        releaseTouches();
+        boolean valid = view.getHolder().getSurface().isValid();
+        nativeSurface(valid ? view.getHolder().getSurface() : null,
+                valid ? view.getWidth() : 0, valid ? view.getHeight() : 0);
+        updateRefresh();
+    }
+
+    private boolean eligible(android.view.Display d, int local) {
+        return d.getDisplayId()!=local && d.getDisplayId()!=rejectedDisplay &&
+                d.getState()==android.view.Display.STATE_ON &&
+                (d.getFlags() & android.view.Display.FLAG_PRIVATE)==0 &&
+                (d.getDeviceProductInfo()!=null || BuildConfig.DEBUG && d.getDisplayId()==getIntent().getIntExtra("dmExternalDisplayId",-1));
+    }
+
+    // Choose once before the first Surface. Keep touch, native viewport and presentation congruent.
+    private boolean wideSinkAtLaunch() {
+        if (!BuildConfig.DM_EXTERNAL_DISPLAY || displays==null || getDisplay()==null) return false;
+        // The game library loads later. A previous local-only session
+        // must keep the tablet viewport even with a 16:9 sink attached.
+        File settings=new File(getFilesDir(),"sw_display.txt");
+        String saved=settings.length()<=64 ? readText(settings) : null;
+        if (saved!=null && saved.startsWith("v1 1 ")) return false;
+        for (android.view.Display d : displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
+            if (!eligible(d, getDisplay().getDisplayId())) continue;
+            android.graphics.Point p=new android.graphics.Point();
+            d.getRealSize(p);
+            return p.y>0 && Math.abs(p.x/(float)p.y-16f/9)<.01f;
+        }
+        return false;
+    }
+
+    private static native int nativeDisplayState(int attached, boolean presented);
+    private int displayPrefs, attachedId=-1;
+    private void publishDisplay(int id) {
+        if (attachedId!=-1 && id!=-1 && attachedId!=id) nativeDisplayState(0,false);
+        attachedId=id;
+        boolean visible=glasses!=null && phoneMask.getVisibility()==View.VISIBLE;
+        displayPrefs=nativeDisplayState(id==-1 ? 0 : 1, visible);
+        touchOverlay.trackpadSpeed=(displayPrefs>>8)&255;
+        touchOverlay.setAlpha(visible ? (displayPrefs>>16)/100f : 1f);
+    }
+    // No DisplayManager scan on a steady frame. Preference changes are rare.
+    private final Runnable displayObserver = new Runnable() {
+        @Override public void run() {
+            if (!resumed || !BuildConfig.DM_EXTERNAL_DISPLAY) return;
+            if (started && libraryLoaded && nativeDisplayState(-1,false)!=displayPrefs) checkGlasses();
+            view.postDelayed(this,200);
+        }
+    };
+    private void checkGlasses() {
+        if (!BuildConfig.DM_EXTERNAL_DISPLAY || !started || !resumed || displays == null ||
+                !view.isAttachedToWindow() || !view.getHolder().getSurface().isValid()) return;
+        android.view.Display local = view.getDisplay();
+        if (local == null) return;
+        android.view.Display selected = null;
+        for (android.view.Display d : displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
+            if (!eligible(d,local.getDisplayId())) continue;
+            if (selected == null) selected = d;
+            if (glasses != null && glasses.getDisplay().getDisplayId() == d.getDisplayId()) {
+                selected=d;
+                break;
+            }
+        }
+        publishDisplay(selected!=null ? selected.getDisplayId() : -1);
+        if ((displayPrefs&255)==1 || selected==null) { closeGlasses(); return; }
+        if (glasses!=null && glasses.getDisplay().getDisplayId()==attachedId) return;
+        closeGlasses();
+        try {
+            GamePresentation candidate = new GamePresentation(this, selected, touchOverlay);
+            glasses = candidate;
+            candidate.setOnDismissListener(dialog -> externalFailed(candidate));
+            candidate.show();
+            candidate.armTimeout();
+        } catch (WindowManager.InvalidDisplayException e) {
+            rejectedDisplay = selected.getDisplayId();
+            closeGlasses();
+        }
+    }
     private FrameLayout gameFrame;
     private TouchOverlay touchOverlay;
     private boolean started;
@@ -117,9 +239,27 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
         getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         view = new SurfaceView(this);
         view.getHolder().addCallback(this);
-        gameFrame = new FrameLayout(this);
+        final boolean wide = wideSinkAtLaunch();
+        gameFrame = new FrameLayout(this) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                if (wide) {
+                    int units = Math.min(MeasureSpec.getSize(widthSpec)/16,MeasureSpec.getSize(heightSpec)/9);
+                    if (units > 0) {
+                        widthSpec=MeasureSpec.makeMeasureSpec(16*units,MeasureSpec.EXACTLY);
+                        heightSpec=MeasureSpec.makeMeasureSpec(9*units,MeasureSpec.EXACTLY);
+                    }
+                }
+                super.onMeasure(widthSpec,heightSpec);
+            }
+        };
         gameFrame.addView(view, new FrameLayout.LayoutParams(-1, -1));
-        setContentView(gameFrame);
+        if (BuildConfig.DM_EXTERNAL_DISPLAY) {
+            phoneMask = new View(this);
+            phoneMask.setBackgroundColor(android.graphics.Color.BLACK);
+            phoneMask.setVisibility(View.GONE);
+            gameFrame.addView(phoneMask, new FrameLayout.LayoutParams(-1, -1));
+        }
+        setContentView(gameFrame,new FrameLayout.LayoutParams(-1,-1,android.view.Gravity.CENTER));
         immersive();
     }
 
@@ -165,6 +305,15 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) swallowed.clear();
         else if (action == MotionEvent.ACTION_POINTER_UP) swallowed.remove(e.getPointerId(e.getActionIndex()));
         if (swallowThis) return true;
+        if (action == MotionEvent.ACTION_DOWN) {
+            glassesGesture = glasses != null && inputDialog == null && hasWindowFocus() && glasses.touch(e);
+        } else if (glassesGesture && glasses != null) {
+            glasses.touch(e);
+        }
+        if (glassesGesture) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) glassesGesture = false;
+            return true;
+        }
         return super.dispatchTouchEvent(e);
     }
 
@@ -175,10 +324,23 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
         a.applyPadMode(pad);
     }
 
+    private void updateCameraViews() {
+        if (!BuildConfig.DM_EXTERNAL_DISPLAY) return;
+        boolean external = glasses != null && phoneMask.getVisibility() == View.VISIBLE;
+        if (camThreats != null) camThreats.setVisibility(external ? View.INVISIBLE : View.VISIBLE);
+        if (camButtons != null) camButtons.setVisibility(external && PadInput.isPadMode() ? View.INVISIBLE : View.VISIBLE);
+    }
+
+    void drawExternalThreats(android.graphics.Canvas canvas) {
+        if (camThreats != null) camThreats.draw(canvas);
+    }
+
     private void applyPadMode(boolean pad) {
         if (touchOverlay == null) return;
+        if (glasses != null) glasses.cancelGesture();
         touchOverlay.setInputEnabled(!pad);
         touchOverlay.setVisibility(pad ? View.GONE : View.VISIBLE);
+        updateCameraViews();
     }
 
     // 资源在玩家放的位置读（缺省 Download/S2X/D2R Mobile/data），要「所有文件访问」权限；没有就引导去系统设置页，回来再启动
@@ -343,7 +505,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
         boolean privateData = new File(privateImport,"data").isDirectory();
         if (!libraryLoaded && !savesTransferred) { savesTransferred = true; transferSaves(privateData ? privateImport : new File(downloads,"S2X/D2R Mobile")); }
         if (!libraryLoaded && !ensureImported(privateData ? new File(privateImport,"android") : new File(downloads, "S2X/D2R Mobile/android"))) return;
-        if (gameFrame.getParent() == null) setContentView(gameFrame);
+        if (gameFrame.getParent() == null) setContentView(gameFrame,new FrameLayout.LayoutParams(-1,-1,android.view.Gravity.CENTER));
         if (!libraryLoaded) {
             // 与 jni_android.c 选运行目录同一条规则：内部目录有主程序就用内部目录，否则用外部私有目录
             // Same rule as jni_android.c's choice of runtime directory: internal storage when it has the main module, otherwise external private storage
@@ -415,6 +577,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
         if (camButtons != null) camButtons.start();
         if (camThreats != null) camThreats.start();
         nativeFocus(3);
+        checkGlasses();
     }
 
     private void showStartError(String message) {
@@ -621,7 +784,8 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     private void updateRefresh() {
         if (!libraryLoaded || view == null) return;
         android.view.Display display = view.getDisplay();
-        nativeRefresh(display == null ? 0 : display.getRefreshRate());
+        android.view.Display output = glasses != null && glasses.ownsSurface() ? glasses.getDisplay() : display;
+        nativeRefresh(output == null ? 0 : output.getRefreshRate());
         boolean sink = false;
         if (displays != null && android.os.Build.VERSION.SDK_INT >= 31) {
             for (android.view.Display candidate : displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
@@ -632,31 +796,33 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                         candidate.getDeviceProductInfo() != null);
             }
         }
-        boolean external = GrowthDisplayPolicy.external(
+        boolean external = (glasses != null && glasses.ownsSurface()) || GrowthDisplayPolicy.external(
                 display != null && display.getDisplayId() != android.view.Display.DEFAULT_DISPLAY,
                 getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN), sink);
         float density = getResources().getDisplayMetrics().density;
         nativeGrowthDisplay(external, Math.round(view.getWidth() / density), Math.round(view.getHeight() / density));
     }
-    @Override public void onDisplayAdded(int id) { updateRefresh(); }
-    @Override public void onDisplayRemoved(int id) { updateRefresh(); }
-    @Override public void onDisplayChanged(int id) { updateRefresh(); }
-    @Override protected void onResume() { super.onResume(); resumed = true; immersive(); startHost(); PadInput.enable(hasWindowFocus()); updateRefresh(); if (started) { CloudSaves.command("foreground", ""); nativeFocus(3); if (touchOverlay != null && bootFailure == 0) applyPadMode(PadInput.isPadMode()); if (camSensor != null) camSensor.start(nativeCamSensor()); if (camButtons != null) camButtons.start(); if (camThreats != null) camThreats.start(); } }
-    @Override protected void onPause() { resumed = false; if (camSensor != null) camSensor.stop(); if (camButtons != null) camButtons.stop(); if (camThreats != null) camThreats.stop(); if (inputDialog != null) inputDialog.dismiss(); releaseTouches(); PadInput.reset(); if (touchOverlay != null) touchOverlay.setInputEnabled(false); if (started) { CloudSaves.command("background", ""); nativeFocus(0); } super.onPause(); }
+    @Override public void onDisplayAdded(int id) { checkGlasses(); updateRefresh(); }
+    @Override public void onDisplayRemoved(int id) { if (id==attachedId && started) publishDisplay(-1); if (rejectedDisplay == id) rejectedDisplay = -1; checkGlasses(); updateRefresh(); }
+    @Override public void onDisplayChanged(int id) { checkGlasses(); updateRefresh(); }
+    @Override protected void onResume() { super.onResume(); resumed = true; view.post(displayObserver); immersive(); startHost(); checkGlasses(); PadInput.enable(hasWindowFocus()); updateRefresh(); if (started) { CloudSaves.command("foreground", ""); nativeFocus(3); if (touchOverlay != null && bootFailure == 0) applyPadMode(PadInput.isPadMode()); if (camSensor != null) camSensor.start(nativeCamSensor()); if (camButtons != null) camButtons.start(); if (camThreats != null) camThreats.start(); } }
+    @Override protected void onPause() { resumed = false; view.removeCallbacks(displayObserver); closeGlasses(); if (camSensor != null) camSensor.stop(); if (camButtons != null) camButtons.stop(); if (camThreats != null) camThreats.stop(); if (inputDialog != null) inputDialog.dismiss(); releaseTouches(); PadInput.reset(); if (touchOverlay != null) touchOverlay.setInputEnabled(false); if (started) { CloudSaves.command("background", ""); nativeFocus(0); } super.onPause(); }
     @Override protected void onStart() { super.onStart(); if (started) nativeFocus(2); }
     @Override protected void onStop() { if (started) nativeFocus(1); com.xiaoboluo.d2r.widget.HeroWidgetProvider.requestUpdate(this); super.onStop(); }
-    @Override protected void onDestroy() { PadInput.close(); if (displays != null) displays.unregisterDisplayListener(this); if (inputDialog != null) inputDialog.dismiss(); if (current.get() == this) current.clear(); super.onDestroy(); }
-    @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); PadInput.enable(f && resumed); if (f) immersive(); else { swallowed.clear(); releaseTouches(); } }
+    @Override protected void onDestroy() { closeGlasses(); PadInput.close(); if (displays != null) displays.unregisterDisplayListener(this); if (inputDialog != null) inputDialog.dismiss(); if (current.get() == this) current.clear(); super.onDestroy(); }
+    @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); PadInput.enable(f && resumed); if (f) immersive(); else { if (glasses != null) glasses.cancelGesture(); swallowed.clear(); releaseTouches(); } }
 
     @Override public void surfaceCreated(SurfaceHolder h) {}
     @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int ht) {
+        if (glasses != null) closeGlasses();
         if (libraryLoaded) {
             nativeSurface(h.getSurface(), w, ht);
         }
         if (started) PadInput.enable(resumed && hasWindowFocus());
         updateRefresh();
         startHost();
+        checkGlasses();
     }
-    @Override public void surfaceDestroyed(SurfaceHolder h) { PadInput.reset(); releaseTouches(); if (libraryLoaded) nativeSurface(null, 0, 0); }
+    @Override public void surfaceDestroyed(SurfaceHolder h) { closeGlasses(); PadInput.reset(); releaseTouches(); if (libraryLoaded) nativeSurface(null, 0, 0); }
 
 }

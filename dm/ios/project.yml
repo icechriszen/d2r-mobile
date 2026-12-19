@@ -75,8 +75,9 @@ targets:
         BAHasManagedAssetPacks: true
         BAUsesAppleHosting: true
         CADisableMinimumFrameDurationOnPhone: true   # iPhone 缺省把 App 限在 60 Hz；不设这个键，ProMotion 120 Hz 拿不到（画布每 16.6 ms 才给一张） | By default iPhone caps Apps at 60 Hz; without this key ProMotion 120 Hz is unavailable (the canvas hands out a drawable only every 16.6 ms)
+        DmExternalDisplayEnabled: true
         UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: false
+          UIApplicationSupportsMultipleScenes: true
           UISceneConfigurations:
             UIWindowSceneSessionRoleApplication:
               - UISceneConfigurationName: Default
@@ -96,6 +97,7 @@ targets:
       - sdk: BackgroundAssets.framework
       - sdk: Network.framework             # iCloud 首次同步看网络通不通（cloud_ios.m first_listing_ok） | iCloud first sync checks whether the network is reachable (cloud_ios.m first_listing_ok)
     settings:
+      GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) DM_XREAL_GAME=1"
       PRODUCT_BUNDLE_IDENTIFIER: ${DM_BUNDLE_ID}
       ENABLE_USER_SCRIPT_SANDBOXING: NO              # 构建前脚本「从游戏文件生成资源」要读工程外的 RomFS（沙盒里读不到） | The pre-build script 「从游戏文件生成资源」(Generate assets from game files) needs to read the RomFS outside the project (unreadable inside the sandbox)
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

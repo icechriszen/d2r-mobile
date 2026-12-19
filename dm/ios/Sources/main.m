@@ -1,6 +1,8 @@
 // dm iOS 宿主 App。启动参数 -mode <名> 选要跑的内容；日志逐行写 Documents/<名>.txt 并 fsync，进程被杀也留得下。
 // dm iOS host App. The launch argument -mode <name> selects what to run; the log is written line by line to Documents/<name>.txt with fsync, so it survives even if the process is killed.
 #import <UIKit/UIKit.h>
+#import "dm_external_display.h"
+#include "../../host/dm_display.h"
 #include <sys/resource.h>
 static int g_nofile_was, g_nofile_now;   // 启动时的文件描述符软上限（原值 / 现值），开日志后记一行 | File descriptor soft limit at launch (old / new value); one line is logged after the log opens
 #import <Metal/Metal.h>
@@ -1151,6 +1153,7 @@ static int64_t free_bytes(void) {   // 给 App 用的可用空间（系统「重
     g_need_assets = 0;
     self.view = front_ios_view(self.view.window.windowScene.coordinateSpace.bounds);
     [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures]; [self setNeedsUpdateOfHomeIndicatorAutoHidden];
+    dm_register_external_display(self);
     host_start();
     front_ios_focus_event(3);
 }
@@ -1180,8 +1183,14 @@ static void astc_handoff(UIWindow *w) {   // 补充包到位（玩家刚拷好 /
 @interface SceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property (strong, nonatomic) UIWindow *window;
 @end
-@implementation SceneDelegate
+@implementation SceneDelegate {
+#if DM_XREAL_GAME
+    BOOL _awaitingSink;
+#endif
+}
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)s options:(UISceneConnectionOptions *)o {
+    if (![s.role isEqualToString:UIWindowSceneSessionRoleApplication] ||
+        ![scene isKindOfClass:UIWindowScene.class] || g_window) return;
     UIWindowScene *ws = (UIWindowScene *)scene;
     self.window = [[UIWindow alloc] initWithWindowScene:ws]; g_window = self.window;
     UIViewController *vc = [DmGameVC new];
@@ -1189,7 +1198,30 @@ static void astc_handoff(UIWindow *w) {   // 补充包到位（玩家刚拷好 /
     if ([g_mode isEqualToString:@"boot"] && g_block_title) { vc = [BlockVC new]; vc.view.backgroundColor = UIColor.blackColor; }   // 图形芯片不支持 / 安装包不完整：只弹框 | Graphics chip not supported / install package incomplete: only show the message
     else if ([g_mode isEqualToString:@"boot"] && g_no_bc) { vc = [NoBcVC new]; vc.view.backgroundColor = UIColor.blackColor; }   // 本机型不支持：只弹框 | This device model is not supported: only show an alert
     else if ([g_mode isEqualToString:@"boot"] && g_need_assets) vc = [AssetVC new];   // 资源包没到：下载界面 | Asset pack not here yet: download screen
+#if DM_XREAL_GAME
+    else if ([g_mode isEqualToString:@"boot"] && ws.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
+             dm_external_enabled() && dm_display_read().mode!=DM_DISPLAY_LOCAL) {
+        // iOS only offers the external scene after the primary window registers its accessory.
+        // Bound the wait on phones without a sink. Never block the main run loop.
+        _awaitingSink = YES;
+        dm_xr_prepare_launch();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            if (!_awaitingSink || g_window.windowScene!=ws || g_window.rootViewController!=vc) return;
+            _awaitingSink = NO;
+            vc.view = front_ios_view(ws.coordinateSpace.bounds);
+            [vc setNeedsUpdateOfHomeIndicatorAutoHidden];
+            [vc setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
+            if (ws.activationState == UISceneActivationStateForegroundActive ||
+                ws.activationState == UISceneActivationStateForegroundInactive) {
+                host_start();
+                if (g_host_up) front_ios_focus_event(2);
+                if (g_host_up && ws.activationState==UISceneActivationStateForegroundActive) front_ios_focus_event(3);
+            }
+        });
+    }
+#endif
     else if ([g_mode isEqualToString:@"boot"]) vc.view = front_ios_view(ws.coordinateSpace.bounds);   // 图形后端出图的层（不叠任何控件） | The layer the graphics backend presents into (no widgets stacked on it)
+    else if ([g_mode isEqualToString:@"display-probe"]) vc.view = dm_display_probe_pad(ws.coordinateSpace.bounds);
     else if ([g_mode isEqualToString:@"blank"]) { UIView *front_ios_blank_view(CGRect); vc.view = front_ios_blank_view(ws.coordinateSpace.bounds); }   // 发热负对照 | Heat negative control
     else {   // 探针模式：屏上标出模式名 | Probe mode: show the mode name on screen
         UILabel *l = [[UILabel alloc] initWithFrame:vc.view.bounds];
@@ -1197,16 +1229,21 @@ static void astc_handoff(UIWindow *w) {   // 补充包到位（玩家刚拷好 /
         l.textColor = UIColor.whiteColor; [vc.view addSubview:l];
     }
     self.window.rootViewController = vc; [self.window makeKeyAndVisible];
+    if ([vc isKindOfClass:DmGameVC.class]) dm_register_external_display(vc);
     g_T[4] = since_start();
     plog("启动计时 T4 willConnect 末 %.1f ms", g_T[4]);
 }
-- (void)sceneWillResignActive:(UIScene *)s { if (g_host_up) front_ios_focus_event(0); }
-- (void)sceneDidEnterBackground:(UIScene *)s { if (g_host_up) front_ios_focus_event(1); }
-- (void)sceneWillEnterForeground:(UIScene *)s { log_promote(); if ([g_mode isEqualToString:@"boot"] && !g_need_assets && !g_no_bc && !g_block_title) { host_start(); if (g_host_up) front_ios_focus_event(2); } }
-- (void)sceneDidBecomeActive:(UIScene *)s { if (g_host_up) front_ios_focus_event(3); }
+- (void)sceneWillResignActive:(UIScene *)s { if (g_window.windowScene != s) return; if (g_host_up) front_ios_focus_event(0); }
+- (void)sceneDidEnterBackground:(UIScene *)s { if (g_window.windowScene != s) return; if (g_host_up) front_ios_focus_event(1); }
+- (void)sceneWillEnterForeground:(UIScene *)s { if (g_window.windowScene != s) return; log_promote();
+#if DM_XREAL_GAME
+    if (_awaitingSink) return;
+#endif
+    if ([g_mode isEqualToString:@"boot"] && !g_need_assets && !g_no_bc && !g_block_title) { host_start(); if (g_host_up) front_ios_focus_event(2); } }
+- (void)sceneDidBecomeActive:(UIScene *)s { if (g_window.windowScene != s) return; if (g_host_up) front_ios_focus_event(3); }
 // 场景断开 / App 终止：宿主有序收尾后 _exit（hle_lifecycle.c）。注意：用户在多任务界面划掉一个已在后台挂起的 App 时，系统直接 SIGKILL，不走这两个回调
 // Scene disconnect / App termination: the host shuts down in order, then _exit (hle_lifecycle.c). Note: when the user swipes away an App already suspended in the background from the multitasking screen, the system sends SIGKILL directly and neither of these two callbacks runs
-- (void)sceneDidDisconnect:(UIScene *)s { if (g_host_up) dm_host_shutdown("iOS 场景断开"); }
+- (void)sceneDidDisconnect:(UIScene *)s { if (g_window.windowScene != s) return; if (g_host_up) dm_host_shutdown("iOS 场景断开"); g_window = nil; }
 @end
 // 测试开关 DM_TEST_BG_RELAUNCH=<网址>：造一次真的「系统后台拉起」——用一个会唤起 App 的后台下载会话、推迟 6 秒取这个网址，2 秒后本进程自己退出；
 // 系统下完后在后台重新拉起 App（那次启动不带任何环境变量）、把事件交到 handleEventsForBackgroundURLSession。看那次的日志：只该有「后台测试会话」一行，不该起宿主。
@@ -1264,7 +1301,7 @@ static void bg_relaunch_test(void) {
         // 另把最上层呈现的界面里每个文字标签的「实际高度 / 排完整段要的高度」记进日志——截图万一仍截不到，截没截断也有数可读
         // All windows of all scenes are drawn into one image from the lowest level to the highest (a system alert is not necessarily in the main window, and taking only the main window gives a black image);
         // in addition, for every text label in the topmost presented interface, "actual height / height needed to lay out the whole text" is written to the log - should the screenshot still fail to capture it, whether it is truncated can be read from numbers
-        NSMutableArray<UIWindow *> *ws = [NSMutableArray array]; for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) if ([sc isKindOfClass:UIWindowScene.class]) [ws addObjectsFromArray:((UIWindowScene *)sc).windows];
+        NSMutableArray<UIWindow *> *ws = [NSMutableArray array]; for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) if ([sc isKindOfClass:UIWindowScene.class] && [sc.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) [ws addObjectsFromArray:((UIWindowScene *)sc).windows];
         [ws sortUsingComparator:^NSComparisonResult(UIWindow *x, UIWindow *y) { return x.windowLevel < y.windowLevel ? NSOrderedAscending : x.windowLevel > y.windowLevel ? NSOrderedDescending : NSOrderedSame; }];
         if (!ws.count) { plog("【红】DM_TEST_UISHOT：没有窗口"); return; }
         CGRect all = CGRectZero; for (UIWindow *x in ws) all = CGRectUnion(all, x.frame);
@@ -1281,6 +1318,7 @@ static void bg_relaunch_test(void) {
     plog("dm iOS 模式 %s · %s %s", g_mode.UTF8String, UIDevice.currentDevice.systemName.UTF8String, UIDevice.currentDevice.systemVersion.UTF8String);
     plog("启动计时 T1 静态构造 %.1f ms · T2 main %.1f ms · T3 didFinishLaunching %.1f ms（零点 = 进程创建）", g_T[1], g_T[2], g_T[3]);
     if ([g_mode isEqualToString:@"boot"]) { plog("boot: 启动完成，宿主等场景到前台再起（applicationState=%ld）", (long)a.applicationState); bg_relaunch_test(); return YES; }   // 资源没到的另等 AssetVC 下完 | if the assets have not arrived, this waits separately for AssetVC to finish downloading
+    if ([g_mode isEqualToString:@"display-probe"]) return YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ run_mode(); });
     return YES;
 }

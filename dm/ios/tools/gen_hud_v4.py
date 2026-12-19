@@ -130,7 +130,23 @@ json.dump(j,open(f'{OUT}/hud.json','w'),ensure_ascii=False,indent=1)
 # ---- Front-end UIKit assets (hud_v4_ui/): geometry (mockup pixels; the front end converts by screen height/1320 and aligns the screen-width centerline to mockup x=1434), pre-rendered glyphs, difficulty digits, selection bar slots ----
 from PIL import ImageDraw, ImageFont
 UI=os.path.join(OUT,'hud_v4_ui'); os.makedirs(UI,exist_ok=True)
+# Export the original belt art by item code, including the two scrolls.
+# Keep unknown / non-consumable codes blank. Do not infer tier from the sprite name.
+def export_belt(romfs, dest):
+    codes = set("hp1 hp2 hp3 hp4 hp5 mp1 mp2 mp3 mp4 mp5 vps yps wms rvs rvl tsc isc hpo mpo hpf mpf".split())
+    for row in json.loads(romfs_art.read(romfs, "hd/items/items.json")):
+        for code in codes.intersection(row):
+            asset = row[code]["asset"]
+            if not asset.startswith(("potion/", "scroll/")) or ".." in asset:
+                raise ValueError("Unexpected belt asset: " + code)
+            icon = romfs_art.sprite(romfs, "hd/global/ui/items/misc/" + asset + ".sprite")
+            icon.save(os.path.join(dest, "belt_" + code + ".png"))
+            codes.remove(code)
+    if codes:
+        raise ValueError("Missing belt art: " + str(sorted(codes)))
 for f in os.listdir(UI): os.remove(os.path.join(UI,f))
+if not args.overlay_only:
+    export_belt(ROMFS, UI)
 font=g['num'](g['BADGE'])
 def glyphs(tag,fill,font=font,chars='0123456789Lv·% '):     # 与效果图 shadow_text 同一字效：右下 2px 黑影（α170）+ 1px 深描边；每字一张，记字距与基线偏移 | Same text effect as the mockup's shadow_text: lower-right 2px black shadow (α170) + 1px dark outline; one image per character, recording advance and baseline offset
     m={}

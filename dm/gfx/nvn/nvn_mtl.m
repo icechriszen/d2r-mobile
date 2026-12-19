@@ -5977,6 +5977,35 @@ void ts_after(void) {
 #define PRING 1024
 typedef struct { uint64_t n; double t; } pres_ent;
 static pres_ent g_pres[PRING];
+#if DM_XREAL_GAME
+// A frame must have actually been displayed after the surface changed owners.
+static _Atomic uint64_t xr_last_present_ns;
+// A suspended host can skip presentation tickets. Sample the actual callback directly.
+static void xr_measure_present(double stamp) {
+    static dispatch_once_t once;
+    static BOOL enabled;
+    dispatch_once(&once, ^{ enabled = getenv("DM_XR_METRICS") && atoi(getenv("DM_XR_METRICS")); });
+    if (!enabled) return;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static char batch[1024];
+    static unsigned used, count;
+    static double last;
+    pthread_mutex_lock(&lock);
+    if (stamp > last) {
+        if (last) {
+            int len = snprintf(batch+used,sizeof(batch)-used," %.0f",(stamp-last)*1e6);
+            if (len>0 && (unsigned)len<sizeof(batch)-used) used += (unsigned)len;
+            if (++count%60==0) {
+                MLOG("[xr3] us %u %.3f%s",count,stamp,batch);
+                used=0;
+            }
+        }
+        last=stamp;
+    }
+    pthread_mutex_unlock(&lock);
+}
+uint64_t dm_xr_present_ns(void) { return atomic_load(&xr_last_present_ns); }
+#endif
 // 取第 n 次出图的实际呈现时刻（未就绪返回 0，被丢弃返回 −1）
 // Get the actual presentation time of the nth present (returns 0 if not ready, -1 if dropped)
 double mtl_presented_time(uint64_t n) { pres_ent e = g_pres[n % PRING]; return e.n == n ? e.t : 0; }
@@ -6294,6 +6323,12 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
     uint64_t pn = ticket;   // 按游戏出图序号（票号）记上屏时刻：hle 的上屏统计按「游戏第 n 次出图」取；显示节拍路径里实际出图次数 ≠ 游戏出图次数（旧帧会被合并丢弃） | Record the present time by the game's present sequence number (ticket number): hle's present statistics are taken by "the game's nth present"; in the display link path the actual present count != the game's present count (old frames get merged and dropped)
     [dr addPresentedHandler:^(id<MTLDrawable> d) {   // 真实呈现时刻（屏幕上真正换上这一帧的时间，CACurrentMediaTime 基准） | Actual presentation time (the time this frame is really put on screen, CACurrentMediaTime base)
         CFTimeInterval tt = d.presentedTime;
+#if DM_XREAL_GAME
+        if (tt > 0) {
+            atomic_store(&xr_last_present_ns, (uint64_t)(tt * 1e9));
+            xr_measure_present(tt);
+        }
+#endif
         g_pres[pn % PRING] = (pres_ent){pn, tt > 0 ? tt : -1};
     }];
     // 每张至少显示一个出图周期：GPU 完成时刻在 120 Hz 刷新边界附近抖动时，不再出现「25 ms + 8.33 ms」成对的顿挫

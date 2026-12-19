@@ -77,7 +77,8 @@ static void fe_event_locked(const touch_event *e) {
     }
     if (fe_drag) { if (e->phase == 1) dm_ui_drag_move(nx, ny); else fe_end_locked(); return; }
     if (e->phase == 3) { fe_end_locked(); return; }
-    dm_ui_touch(e->phase, nx, ny);
+    if (e->phase == 2) dm_ui_frontend_tap_at(nx, ny);
+    else dm_ui_touch(e->phase, nx, ny);
     if (e->phase == 2) fe_slot = -1;
 }
 
@@ -600,7 +601,8 @@ void dm_android_display_pointer(uint64_t panel, int phase, float x, float y) {
             else { stash.down = 0; stash.queued = 1; }
         }
     } else if (phase >= 0 && phase <= 2) {
-        if (phase == 2 && !frontend) dm_ui_display_tap_at(x,y);
+        if (phase == 2 && frontend) dm_ui_frontend_tap_at(x,y);
+        else if (phase == 2) dm_ui_display_tap_at(x,y);
         else dm_ui_touch(phase, x, y);
     }
     pthread_mutex_unlock(&lock);

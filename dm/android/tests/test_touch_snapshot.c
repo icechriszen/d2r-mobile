@@ -123,6 +123,11 @@ void dm_ui_world_tap(float ux, float uy, float wx, float wy) {
 }
 void dm_ui_stack_take_at(float x, float y) { (void)x; (void)y; unexpected_host_call(__func__); }
 void dm_ui_stack_cube_at(float x, float y) { (void)x; (void)y; unexpected_host_call(__func__); }
+static int front_taps;
+void dm_ui_frontend_tap_at(float x, float y) {
+    ++front_taps;
+    dm_ui_touch(2, x, y);
+}
 void dm_ui_display_tap_at(float x, float y) { dm_ui_touch(2,x,y); }
 void dm_ui_shop_buy_at(float x, float y) { REQUIRE(x==.25f && y==.75f); ++buys; }
 void dm_ui_tab_go(void) { ++tabs; }
@@ -621,12 +626,48 @@ static void test_glasses_vendor(void) {
     sell_drop=0; bank=holding=0;
 }
 
+static void test_frontend_taps(void) {
+    fixture(1);
+    frontend = 1;
+    front_taps = 0;
+    touch_event e = {0, 0, width*.25f, height*.75f, 1};
+    expected_pointer_phase = 0;
+    fe_event_locked(&e);
+    REQUIRE(expected_pointer_phase == -1);
+    touch_event second = e;
+    second.slot = 1;
+    fe_event_locked(&second);
+    second.phase = 2;
+    fe_event_locked(&second);
+    REQUIRE(front_taps == 0);
+    expected_pointer_phase = e.phase = 2;
+    fe_event_locked(&e);
+    fe_event_locked(&e);
+    REQUIRE(front_taps == 1 && fe_slot == -1);
+    expected_pointer_phase = e.phase = 0;
+    fe_event_locked(&e);
+    expected_pointer_phase = e.phase = 3;
+    fe_event_locked(&e);
+    REQUIRE(front_taps == 1 && fe_slot == -1);
+    uint64_t panel = dm_android_panel_token();
+    REQUIRE(panel != 0);
+    expected_pointer_phase = 0;
+    dm_android_display_pointer(panel, 0, .25f, .75f);
+    expected_pointer_phase = 2;
+    dm_android_display_pointer(panel, 2, .25f, .75f);
+    REQUIRE(front_taps == 2);
+    expected_pointer_phase = 3;
+    dm_android_display_pointer(panel+1, 2, .25f, .75f);
+    REQUIRE(front_taps == 2 && expected_pointer_phase == -1);
+}
+
 static void run_case(const char *name, void (*body)(void)) {
     case_name = name; body(); ++cases; printf("PASS %s\n", name);
 }
 
 int main(void) {
     puts("SCOPE native_layout_and_input_bridge; no_Java_Canvas_no_guest_no_save_access");
+    run_case("frontend_touch_and_trackpad_release", test_frontend_taps);
     run_case("glasses_vendor_and_tabs", test_glasses_vendor);
     run_case("glasses_stash_drag_place_cancel_and_stale", test_glasses_stash);
     run_case("glasses_cursor_panel_and_stale_actions", test_glasses_cursor);

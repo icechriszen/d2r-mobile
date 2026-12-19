@@ -523,12 +523,12 @@ static _Atomic int g_fe_del_open, g_del_q, g_del_hold;   // 模式页 / 确认�
 // The hire-list row being held: the row index and time are recorded at the press, and the focus is moved when due (ui_hire_focus_pump); voided if it turns into a tap or a scroll in the meantime (see hire_row)
 static _Atomic uint64_t g_hire_arm, g_hire_arm_ns;
 int dm_restart_busy(void);   // 一键重开进行中（定义在下面）：界面触点一律丢掉 | One-key restart in progress (defined below): all UI touch points are dropped
-static void ui_touch_submit(int phase,float nx,float ny,int external) { if (phase != 3 && dm_restart_busy()) return;   // phase：0 按下 1 移动 2 抬起 3 作废（按下后改成了滚动：这次不点）；nx / ny = 出图画面归一化坐标 [0,1] | phase: 0 down, 1 move, 2 up, 3 cancelled (turned into a scroll after the press: no click this time); nx / ny = coordinates normalized to the rendered picture [0,1]
+static void ui_touch_submit(int phase,float nx,float ny,int check_settings) { if (phase != 3 && dm_restart_busy()) return;   // phase：0 按下 1 移动 2 抬起 3 作废（按下后改成了滚动：这次不点）；nx / ny = 出图画面归一化坐标 [0,1] | phase: 0 down, 1 move, 2 up, 3 cancelled (turned into a scroll after the press: no click this time); nx / ny = coordinates normalized to the rendered picture [0,1]
     if (phase == 3) { atomic_store(&g_ut_phase, 0); atomic_store(&g_del_q, 0); atomic_store(&g_del_hold, 0); return; }
     if (phase != 1) DM_LAT("ui_touch %d", phase);
     if (phase == 0) atomic_store(&g_hire_arm, 0);
     nx = nx < 0 ? 0 : nx > 1 ? 1 : nx; ny = ny < 0 ? 0 : ny > 1 ? 1 : ny;
-    atomic_store(&g_ut_xy, ((uint64_t)external << 32) | ((uint64_t)(uint32_t)(nx * 65535 + .5f) << 16) | (uint32_t)(ny * 65535 + .5f));
+    atomic_store(&g_ut_xy, ((uint64_t)check_settings << 32) | ((uint64_t)(uint32_t)(nx * 65535 + .5f) << 16) | (uint32_t)(ny * 65535 + .5f));
     // 「选择游戏模式」页只有标准 / 专家两块牌子（布局 y 899–1259 / 2160，覆盖层已挪走天梯行与键位提示）：点牌子那一行以外 = 返回职业选择
     // The 「选择游戏模式」(Select game modes) page has only the two plaques standard / hardcore (layout y 899–1259 / 2160; the overlay has already moved away the ladder row and the key hints): tapping outside the plaque row = back to class selection
     if (phase == 2 && atomic_load(&g_ut_phase) == 1 && atomic_load(&g_fe_opt_open) && !atomic_load(&g_fe_confirm_open) && (ny < 899 / 2160.0f || ny > 1259 / 2160.0f) && !(ny > BLISS_Y0 / 2160.0f && ny < BLISS_Y1 / 2160.0f)) { atomic_store(&g_ut_phase, 0); atomic_store(&g_fe_back, 1); return; }   // 牌子下面那一行是「极乐世界」勾选项，不算返回 | The row below the plaques is the 「极乐世界」(Elysium) checkbox and does not count as back
@@ -1525,6 +1525,12 @@ void dm_ui_stack_cube_at(float nx, float ny) {
 }
 // A trackpad tap may open the cube, but must never equip, drink or sell
 // another item. Resolve both hit and item on the game thread.
+// Front-end taps share Settings tab handling, but must never enqueue
+// inventory or NPC actions via g_display_tap.
+void dm_ui_frontend_tap_at(float nx, float ny) {
+    if (!(nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1)) return;
+    ui_touch_submit(2,nx,ny,1);
+}
 static _Atomic uint64_t g_display_tap;
 void dm_ui_display_tap_at(float nx, float ny) {
     if (!(nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1)) return;
@@ -3092,7 +3098,7 @@ void dm_ui_mouse_pump(void) {   // 游戏取手柄处调（hle_hid fill，主线
     if (width <= 0 || height <= 0 || !root) return;
     uint64_t r = atomic_load(&g_ut_xy);
     int x = (int)(((r >> 16) & 0xffff) / 65535.0 * width), y = (int)((r & 0xffff) / 65535.0 * height); if (x >= width) x = width - 1; if (y >= height) y = height - 1;
-    // Trackpad releases are raw coordinates. Resolve tabs on the game thread
+    // Front-end and trackpad taps use raw coordinates. Resolve tabs on the game thread
     // before sending any mouse press. In particular, an empty settings row
     // must not click a hidden pause button (quick restart or save and exit).
     if (ph==2 && (r & (1ull<<32)) && !dm_sync_ui_active() && !dm_growth_ui_active()) {

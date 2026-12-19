@@ -67,6 +67,7 @@ void dm_ui_world_tap(float ux, float uy, float wx, float wy);   // 游戏态点�
 void dm_ui_stack_take_at(float nx, float ny);     // 高级仓库里的一叠拖到背包松手：光标放回那一叠并取 1 件到背包 | A stack in the advanced stash dragged to the inventory and released: put the cursor back on that stack and take 1 item into the inventory
 void dm_ui_stack_cube_at(float nx, float ny);     // 高级仓库里的一叠拖到这一页下方的魔盒格上松手（落点类 11）：光标放回那一叠并按原版 X = 1 件进魔盒 | A stack in the advanced stash dragged onto the Horadric Cube cell at the bottom of this page and released (landing class 11): put the cursor back on that stack and press the original game's X = 1 item into the Horadric Cube
 int dm_ui_display_pick_at_now(float nx, float ny); // Game thread only.
+void dm_ui_frontend_tap_at(float nx, float ny);  // Front-end release, including the Options tabs.
 void dm_ui_display_tap_at(float nx, float ny);  // External trackpad, NPC rows and inventory cube.
 void dm_ui_shop_buy_at(float nx, float ny);       // 货架上的货拖到背包松手：把手柄光标放回那件货上（起拖时挪开了）并买下它 | Goods on the vendor shelf dragged to the inventory and released: put the controller cursor back on those goods (it was moved away when the drag started) and buy them
 void dm_ui_item_tap(void);                       // 物品区单击：处在「用了鉴定卷轴 / 书、等选目标」的状态时 = 鉴定光标下那件；不在该状态什么都不做 | Single tap in an item area: when in the 'identify scroll / tome used, waiting for target selection' state = identify the item under the cursor; does nothing when not in that state
